@@ -1,0 +1,160 @@
+"""
+数据准备模块
+"""
+
+import os
+import pandas as pd
+import warnings
+from datetime import datetime
+from tqdm import tqdm
+import config
+from config import fund_path, min_kline_num, black_list, start_date, end_date
+
+def load_fund_data():
+    """
+    从本地加载基金数据
+    
+    Returns:
+    dict: 基金数据字典，key为基金代码，value为对应的DataFrame
+    """
+    fund_data = {}
+    success_count = 0
+    skip_count = 0
+    
+    # 检查基金数据路径是否存在
+    if not os.path.exists(fund_path):
+        print(f"基金数据路径不存在: {fund_path}")
+        return fund_data
+    
+    # 获取所有CSV文件
+    csv_files = [f for f in os.listdir(fund_path) if f.endswith('.csv')]
+    
+    # 使用进度条显示加载进度
+    print("正在加载基金数据...")
+    for file_name in tqdm(csv_files, desc="加载基金数据"):
+        file_path = os.path.join(fund_path, file_name)
+        try:
+            # 读取基金数据
+            df = pd.read_csv(file_path)
+            
+            # 解析基金代码和名称
+            symbol = df['symbol'].iloc[0] if not df.empty else 'unknown'
+            name = df['name'].iloc[0] if not df.empty else 'unknown'
+            
+            # 添加到基金数据字典
+            fund_data[symbol] = df
+            success_count += 1
+        except Exception as e:
+            print(f"加载基金数据失败 {file_name}: {str(e)}")
+            skip_count += 1
+    
+    print(f"基金数据加载完成，成功加载 {success_count} 只基金，跳过 {skip_count} 只基金")
+    return fund_data
+
+def data_wrangling(fund_data):
+    """
+    数据清洗和预处理
+    
+    Parameters:
+    fund_data (dict): 基金数据字典
+    
+    Returns:
+    dict: 清洗后的基金数据字典
+    """
+    cleaned_data = {}
+    
+    # 转换日期格式
+    start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
+    end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')
+    
+    for symbol, df in fund_data.items():
+        try:
+            # 跳过黑名单基金（检查基金名称是否包含黑名单关键词）
+            fund_name = df['name'].iloc[0] if not df.empty else ''
+            if any(keyword in fund_name for keyword in black_list):
+                continue
+            
+            # 检查数据行数是否足够
+            if len(df) < min_kline_num:
+                continue
+            
+            # 转换日期列为datetime类型
+            df['date'] = pd.to_datetime(df['date'])
+            
+            # 筛选回测时间段内的数据
+            df = df[(df['date'] >= start_date_dt) & (df['date'] <= end_date_dt)]
+            
+            # 检查筛选后是否还有数据
+            if df.empty:
+                print(f"基金 {symbol} 在回测时间段内无数据，跳过")
+                continue
+            
+            # 重置索引
+            df = df.reset_index(drop=True)
+            
+            # 添加到清洗后的数据字典
+            cleaned_data[symbol] = df
+            
+        except Exception as e:
+            print(f"处理基金数据 {symbol} 时出错: {str(e)}")
+    
+    return cleaned_data
+
+def save_to_hdf(data):
+    """
+    保存数据到HDF文件
+    
+    Parameters:
+    data (dict): 要保存的数据字典
+    """
+    try:
+        # 定义固定的相对路径
+        file_path = os.path.join('data', 'cache', 'market_data.h5')
+        cache_dir = os.path.dirname(file_path)
+        
+        # 创建cache目录如果不存在
+        if not os.path.exists(cache_dir):
+            os.makedirs(cache_dir)
+        
+        # 保存到HDF文件
+        with pd.HDFStore(file_path, mode='w') as store:
+            for symbol, df in data.items():
+                # 确保symbol是字符串类型
+                symbol_key = str(symbol)
+                store.put(symbol_key, df, format='table')
+        print(f"数据已保存到 {file_path}")
+    except Exception as e:
+        print(f"保存数据到HDF文件失败: {str(e)}")
+        # 打印更多调试信息
+        for symbol, df in data.items():
+            print(f"Symbol: {symbol}, Type: {type(symbol)}")
+
+def prepare_data(config_module):
+    """
+    准备数据主函数
+    
+    Parameters:
+    config_module (module): 配置信息模块
+    
+    Returns:
+    dict: 准备好的基金数据
+    """
+    print("开始准备数据...")
+    
+    # 忽略警告
+    warnings.filterwarnings('ignore')
+    
+    # 加载基金数据
+    fund_data = load_fund_data()
+    
+    # 数据清洗和预处理
+    cleaned_data = data_wrangling(fund_data)
+    
+    # 保存清洗后的数据到HDF文件
+    save_to_hdf(cleaned_data)
+    
+    return cleaned_data
+    
+    print(f"数据准备完成，剔除数据不足基金后，共处理 {len(cleaned_data)} 只基金")
+    
+    return cleaned_data
