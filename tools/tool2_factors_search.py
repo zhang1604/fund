@@ -1,0 +1,609 @@
+"""
+简化的因子参数搜索
+每次执行一个因子参数搜索，结果只绘制一个直方图
+利用原策略的回测代码进行迭代
+"""
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import os
+import sys
+from datetime import datetime
+from tqdm import tqdm
+import warnings
+import copy
+import contextlib
+from pathlib import Path
+warnings.filterwarnings('ignore')
+
+# 添加项目根目录到Python路径
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import config
+from program.step1_prepare_data import prepare_data
+from program.step2_calculate_factors import load_from_hdf, calc_factors
+from program.step3_select_fund import select_funds
+from program.step4_simulate_performance import evaluate_strategy_detailed
+
+# 设置中文字体
+plt.rcParams['font.sans-serif'] = ['SimHei', 'Arial Unicode MS', 'DejaVu Sans']
+plt.rcParams['axes.unicode_minus'] = False
+
+
+class SimpleFactorOptimizer:
+    """
+    简化的因子参数优化器
+    """
+    def __init__(self, config, target_metric='sharpe_ratio', factor_type='screening', ascending=False):
+        """
+        初始化优化器
+        
+        Parameters:
+        config: 配置对象
+        target_metric (str): 目标指标
+        factor_type (str): 因子类型 ('screening', 'pre_filter', 'post_filter')
+        ascending (bool): 排序方式（True=升序，False=降序）
+        """
+        self.config = config
+        self.target_metric = target_metric
+        self.factor_type = factor_type
+        self.ascending = ascending
+        
+        # 创建输出目录
+        self.output_dir = r'data/参数搜索结果'
+        os.makedirs(self.output_dir, exist_ok=True)
+        
+        # 保存原始配置
+        self.original_config = {
+            'screening_factors': copy.deepcopy(config.factor_config.get('screening_factors', [])),
+            'pre_filter_factors': copy.deepcopy(config.factor_config.get('pre_filter_factors', [])),
+            'post_filter_factors': copy.deepcopy(config.factor_config.get('post_filter_factors', [])),
+        }
+    
+    def load_data(self):
+        """
+        加载数据
+        
+        Returns:
+        dict: 基金数据字典
+        """
+        print("加载数据...")
+        
+        # 使用原策略的因子计算函数加载数据
+        fund_data = calc_factors(self.config)
+        
+        print(f"数据加载完成")
+        return fund_data
+    
+    def evaluate_single_factor(self, fund_data, factor_name, factor_param, filter_rule=None, keep_condition=None):
+        """
+        评估单个因子参数（利用原策略的回测代码）
+        
+        Parameters:
+        fund_data (dict): 基金数据字典
+        factor_name (str): 因子名称
+        factor_param: 因子参数
+        filter_rule (str): 过滤规则（仅对 pre_filter 和 post_filter 有效）
+        keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
+            
+        Returns:
+        dict: 评估结果
+        """
+        print(f"\n{'='*80}")
+        print(f"评估因子: {factor_name}, 参数: {factor_param}")
+        if filter_rule:
+            print(f"过滤规则: {filter_rule}")
+        if keep_condition is not None:
+            print(f"保留条件: {keep_condition}")
+        print(f"{'='*80}")
+        
+        # 保存原始配置
+        original_screening_factors = self.config.factor_config.get('screening_factors', []).copy()
+        original_pre_filter = self.config.factor_config.get('pre_filter_factors', []).copy()
+        original_post_filter = self.config.factor_config.get('post_filter_factors', []).copy()
+        
+        try:
+            # 根据因子类型修改配置
+            if self.factor_type == 'screening':
+                # 筛选因子：格式 (因子名称, 排序方式, 因子参数, 因子权重)
+                self.config.factor_config['screening_factors'] = [
+                    (factor_name, self.ascending, factor_param, 1.0)
+                ]
+                # 保持前置过滤和后置过滤不变
+                self.config.factor_config['pre_filter_factors'] = original_pre_filter
+                self.config.factor_config['post_filter_factors'] = original_post_filter
+                
+            elif self.factor_type == 'pre_filter':
+                # 前置过滤因子：格式 (因子名称, 因子参数, 过滤规则, 是否保留满足条件的数据)
+                if filter_rule is None or keep_condition is None:
+                    raise ValueError("前置过滤因子需要提供 filter_rule 和 keep_condition 参数")
+                self.config.factor_config['pre_filter_factors'] = [
+                    (factor_name, factor_param, filter_rule, keep_condition)
+                ]
+                # 保持筛选因子和后置过滤不变
+                self.config.factor_config['screening_factors'] = original_screening_factors
+                self.config.factor_config['post_filter_factors'] = original_post_filter
+                
+            elif self.factor_type == 'post_filter':
+                # 后置过滤因子：格式 (因子名称, 因子参数, 过滤规则, 是否保留满足条件的数据)
+                if filter_rule is None or keep_condition is None:
+                    raise ValueError("后置过滤因子需要提供 filter_rule 和 keep_condition 参数")
+                self.config.factor_config['post_filter_factors'] = [
+                    (factor_name, factor_param, filter_rule, keep_condition)
+                ]
+                # 保持筛选因子和前置过滤不变
+                self.config.factor_config['screening_factors'] = original_screening_factors
+                self.config.factor_config['pre_filter_factors'] = original_pre_filter
+            
+            # 重新计算因子（使用修改后的配置）
+            print(f"重新计算因子 {factor_name} (参数={factor_param})...")
+            fund_data_with_factors = calc_factors(self.config)
+            
+            # 使用原策略的选基金函数
+            print("开始选基金...")
+            selection_results = select_funds(self.config)
+            
+            # 检查是否成功获取资金曲线
+            if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
+                capital_growth = selection_results["capital_growth"]
+                holdings_df = selection_results.get("holdings", None)
+                benchmark_data1 = selection_results.get("benchmark_data1", None)
+                benchmark_data2 = selection_results.get("benchmark_data2", None)
+                
+                # 使用原策略的评估函数
+                print("评估策略表现...")
+                evaluation_results = evaluate_strategy_detailed(
+                    capital_growth, 
+                    holdings_df, 
+                    self.config, 
+                    benchmark_data1, 
+                    benchmark_data2
+                )
+                
+                eval_result = evaluation_results['evaluation']
+                
+                result = {
+                    'factor_name': factor_name,
+                    'factor_param': factor_param,
+                    'keep_condition': keep_condition,
+                    'score': eval_result.get(self.target_metric, 0),
+                    'metrics': eval_result
+                }
+                
+                print(f"\n评估完成: {factor_name} (参数={factor_param})")
+                print(f"  {self.target_metric}: {eval_result.get(self.target_metric, 0):.4f}")
+                print(f"  年化收益率: {eval_result.get('annual_return', 0):.2f}%")
+                print(f"  最大回撤: {eval_result.get('max_drawdown', 0):.2f}%")
+                print(f"  夏普比率: {eval_result.get('sharpe_ratio', 0):.4f}")
+                print(f"  胜率: {eval_result.get('win_rate', 0):.2f}%")
+                
+                return result
+            else:
+                print("警告: 未能获取资金曲线数据")
+                return None
+            
+        except Exception as e:
+            print(f"评估过程中发生错误: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+            
+        finally:
+            # 恢复原始配置
+            self.config.factor_config['screening_factors'] = original_screening_factors
+            self.config.factor_config['pre_filter_factors'] = original_pre_filter
+            self.config.factor_config['post_filter_factors'] = original_post_filter
+
+    def search_factor_params(self, factor_name, param_values, fund_data=None, filter_rule=None, keep_condition=None):
+        """
+        搜索单个因子的最佳参数
+        
+        Parameters:
+        factor_name (str): 因子名称
+        param_values (list): 参数值列表
+        fund_data (dict): 基金数据字典
+        filter_rule (str): 过滤规则（仅对 pre_filter 和 post_filter 有效）
+        keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
+        
+        Returns:
+        pd.DataFrame: 优化结果
+        """
+        print("="*80)
+        print(f"开始搜索因子 {factor_name} 的最佳参数")
+        print("="*80)
+        print(f"因子类型: {self.factor_type}")
+        print(f"参数范围: {param_values}")
+        print(f"目标指标: {self.target_metric}")
+        if filter_rule:
+            print(f"过滤规则: {filter_rule}")
+        if keep_condition is not None:
+            print(f"保留条件: {keep_condition}")
+        
+        results = []
+        
+        # 遍历所有参数值
+        for i, param in enumerate(param_values, 1):
+            print(f"\n[{i}/{len(param_values)}] 测试参数: {param}")
+            
+            # 评估参数
+            eval_result = self.evaluate_single_factor(
+                fund_data=fund_data,
+                factor_name=factor_name,
+                factor_param=param,
+                filter_rule=filter_rule,
+                keep_condition=keep_condition
+            )
+            
+            if eval_result is not None:
+                result = {
+                    'iteration': i,
+                    'factor_name': eval_result['factor_name'],
+                    'factor_param': eval_result['factor_param'],
+                    'keep_condition': eval_result.get('keep_condition'),
+                    'score': eval_result['score'],
+                    **eval_result['metrics']
+                }
+                results.append(result)
+                print(f"  得分: {eval_result['score']:.4f}")
+            else:
+                print(f"  评估失败")
+        
+        return pd.DataFrame(results)
+
+
+def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio', output_dir='data/参数搜索结果'):
+    """
+    绘制参数与最终净值的柱状图
+    
+    Parameters:
+    results_df (pd.DataFrame): 优化结果
+    factor_name (str): 因子名称
+    target_metric (str): 目标指标
+    output_dir (str): 输出目录
+    
+    Returns:
+    str: 图片保存路径
+    """
+    if results_df.empty:
+        print("没有结果数据，无法绘制图表")
+        return None
+    
+    # 创建输出目录
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # 找到最佳结果
+    best_idx = results_df['cumulative_net_value'].idxmax()
+    best_result = results_df.loc[best_idx]
+    
+    # 绘制柱状图
+    fig, ax = plt.subplots(figsize=(10, 6))
+    
+    # 按参数值排序
+    results_df_sorted = results_df.sort_values('factor_param')
+    
+    # 绘制参数值与最终净值的柱状图
+    bars = ax.bar(results_df_sorted['factor_param'], results_df_sorted['cumulative_net_value'], 
+                  color='steelblue', edgecolor='black', alpha=0.7, width=0.6)
+    
+    # 标记最佳净值
+    best_bar_idx = results_df_sorted[results_df_sorted['factor_param'] == best_result['factor_param']].index[0]
+    bars[best_bar_idx].set_color('red')
+    bars[best_bar_idx].set_edgecolor('black')
+    
+    # 在柱子上显示数值
+    for i, (param, value) in enumerate(zip(results_df_sorted['factor_param'], results_df_sorted['cumulative_net_value'])):
+        ax.text(param, value, f'{value:.2f}', ha='center', va='bottom', fontsize=9)
+    
+    # 标记平均净值
+    mean_net_value = results_df['cumulative_net_value'].mean()
+    ax.axhline(mean_net_value, color='green', linestyle='--', 
+               linewidth=2, label=f'平均净值: {mean_net_value:.2f}')
+    
+    # 设置标签和标题
+    ax.set_xlabel('参数值 (factor_param)', fontfamily='SimHei', fontsize=12)
+    ax.set_ylabel('最终净值 (cumulative_net_value)', fontfamily='SimHei', fontsize=12)
+    ax.set_title(f'因子 {factor_name} 参数搜索结果 - 参数与最终净值关系', fontfamily='SimHei', fontsize=14)
+    ax.legend(fontsize=10)
+    ax.grid(True, alpha=0.3, axis='y')
+    
+    plt.tight_layout()
+    
+    # 保存图片
+    image_path = os.path.join(output_dir, f'{factor_name}_optimization_{timestamp}.png')
+    plt.savefig(image_path, dpi=300, bbox_inches='tight')
+    plt.close()
+    
+    print(f"\n图表已保存到: {image_path}")
+    return image_path
+
+
+def save_results(results_df, factor_name, output_dir='data/参数搜索结果'):
+    """
+    保存优化结果到CSV文件
+    
+    Parameters:
+    results_df (pd.DataFrame): 优化结果
+    factor_name (str): 因子名称
+    output_dir (str): 输出目录
+    
+    Returns:
+    str: CSV文件路径
+    """
+    if results_df.empty:
+        print("没有结果数据，无法保存")
+        return None
+    
+    # 创建输出目录
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # 生成时间戳
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    
+    # 保存CSV
+    csv_path = os.path.join(output_dir, f'{factor_name}_results_{timestamp}.csv')
+    results_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
+    
+    print(f"\n优化结果已保存到: {csv_path}")
+    return csv_path
+
+
+def run_simple_optimization(factor_name, param_values, target_metric='sharpe_ratio', factor_type='screening', filter_rule=None, keep_condition=None, ascending=False, output_dir='data/参数搜索结果'):
+    """
+    运行简化的因子参数优化
+    
+    Parameters:
+    factor_name (str): 因子名称
+    param_values (list): 参数值列表
+    target_metric (str): 目标指标
+    factor_type (str): 因子类型 ('screening', 'pre_filter', 'post_filter')
+    filter_rule (str): 过滤规则（仅对 pre_filter 和 post_filter 有效）
+    keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
+    ascending (bool): 排序方式（True=升序，False=降序）
+    output_dir (str): 输出目录
+    
+    Returns:
+    tuple: (results_df, csv_path, image_path)
+    """
+    # 创建优化器
+    optimizer = SimpleFactorOptimizer(
+        config=config,
+        target_metric=target_metric,
+        factor_type=factor_type,
+        ascending=ascending
+    )
+    
+    # 加载数据（使用原策略的因子计算函数）
+    fund_data = optimizer.load_data()
+    
+    # 执行优化
+    results_df = optimizer.search_factor_params(
+        factor_name=factor_name,
+        param_values=param_values,
+        fund_data=fund_data,
+        filter_rule=filter_rule,
+        keep_condition=keep_condition
+    )
+    
+    # 打印最佳结果
+    if not results_df.empty:
+        best_idx = results_df['score'].idxmax()
+        best_result = results_df.loc[best_idx]
+        
+        print("\n" + "="*80)
+        print("最佳参数")
+        print("="*80)
+        print(f"因子名称: {best_result['factor_name']}")
+        print(f"最佳参数: {best_result['factor_param']}")
+        print(f"得分: {best_result['score']:.4f}")
+        print(f"\n详细指标:")
+        print(f"  夏普比率: {best_result['sharpe_ratio']:.4f}")
+        print(f"  年化收益率: {best_result['annual_return']:.2f}%")
+        print(f"  最大回撤: {best_result['max_drawdown']:.2f}%")
+        print(f"  胜率: {best_result['win_rate']:.2f}%")
+        print(f"  累积净值: {best_result['cumulative_net_value']:.2f}")
+    
+    # 保存结果
+    csv_path = save_results(results_df, factor_name, output_dir)
+    
+    # 绘制直方图
+    image_path = plot_simple_histogram(results_df, factor_name, target_metric, output_dir)
+    
+    return results_df, csv_path, image_path
+
+
+if __name__ == '__main__':
+    import config
+    
+    # ====================================================================================================
+    # 输出目录配置
+    # ====================================================================================================
+    
+    # 设置输出目录路径
+    OUTPUT_DIR = 'data/参数搜索结果/allfactors'
+    
+    # ====================================================================================================
+    # 优化开关配置
+    # ====================================================================================================
+    
+    # 开关控制：True=开启过滤因子优化，False=开启筛选因子优化
+    # 只能选择其中一个开启，不能同时开启
+    ENABLE_FILTER_OPTIMIZATION = False  # 设置为False则开启筛选因子优化
+    
+    # ====================================================================================================
+    # 区域1：过滤因子配置（前置过滤和后置过滤）
+    # ====================================================================================================
+    
+    if ENABLE_FILTER_OPTIMIZATION:
+        # 开启过滤因子优化时，定义要优化的过滤因子列表和参数范围
+        filter_factor_names = [
+            # 'bias_signal'
+            # '9_SharpeMomentum', 
+            # 'ADX', 'AO', 'ATR','Rsi'
+            #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
+            # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
+            # 'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
+            # 'CciBiasRatio', 'CciBiasRatioStd', 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
+            # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
+            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
+            # 'KdjJ', 'MAAMT', 'MA_Alignment', 
+            # 'MACDDif', 
+            # 'MaSlope',
+            # 'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
+            # 'PctChangeABSMax', 'PctChangeMax',
+            #  'PctMax', 'PSY', 'QuoteVolumeMean',
+            # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
+            # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
+            #  'SVWapBias',
+            #  'TMV', 'TrendConfirm',
+            # 'Trend_score', 'Trend_score2', 
+            # 'TurnoverRate',
+            #  'UpRatio', 'UpTimeRatio', 'UpVolRatio',
+            # 'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
+            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS', 
+            # 'Volume_Ratio',
+            # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
+            # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
+        ]
+        filter_param_values = range(20, 21, 10)  # 参数范围：20, 21, 22
+        filter_rules = ['rank:<5']  # 过滤规则：保留百分位数大于60%的数据
+        filter_keep_conditions = [False, True]  # 保留满足条件的数据，前置后置过滤专用
+        filter_factor_types = ['pre_filter', 'post_filter']  # 过滤因子类型：前置过滤或后置过滤
+    else:
+        # 关闭过滤因子优化时，从config.py读取配置
+        filter_factor_names = []
+        filter_param_values = []
+        filter_rules = []
+        filter_keep_conditions = []
+        filter_factor_types = []
+    
+    # ====================================================================================================
+    # 区域2：筛选因子配置（用于排序选股）
+    # ====================================================================================================
+    
+    if not ENABLE_FILTER_OPTIMIZATION:
+        # 开启筛选因子优化时，定义要优化的筛选因子列表和参数范围
+        screening_factor_names = [
+            'bias_signal'
+            '9_SharpeMomentum', 
+            'ADX', 'AO', 'ATR','Rsi'
+             'AdxMinus', 'AdxPlus', 'AdxVolWaves',
+            'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
+            'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
+            # 'CciBiasRatio', 'CciBiasRatioStd', 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
+            # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
+            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
+            # 'KdjJ', 'MAAMT', 'MA_Alignment', 
+            # 'MACDDif', 
+            # 'MaSlope',
+            # 'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
+            # 'PctChangeABSMax', 'PctChangeMax',
+            #  'PctMax', 'PSY', 'QuoteVolumeMean',
+            # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
+            # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
+            #  'SVWapBias',
+            #  'TMV', 'TrendConfirm',
+            # 'Trend_score', 'Trend_score2', 
+            # 'TurnoverRate',
+            #  'UpRatio', 'UpTimeRatio', 'UpVolRatio',
+            # 'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
+            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS', 
+            # 'Volume_Ratio',
+            # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
+            # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
+        ]
+        screening_param_values = range(20, 21, 10)  # 参数范围：20, 21, 22
+        screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
+    else:
+        # 关闭筛选因子优化时，从config.py读取配置
+        screening_factor_names = [factor[0] for factor in config.screening_factors]
+        screening_param_values = []
+        screening_ascending = [factor[1] for factor in config.screening_factors]
+    
+    # ====================================================================================================
+    # 执行优化（根据开关选择）
+    # ====================================================================================================
+    
+    if ENABLE_FILTER_OPTIMIZATION:
+        # ====================================================================================================
+        # 执行过滤因子优化（区域1）
+        # ====================================================================================================
+        
+        print("\n" + "="*80)
+        print("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
+        print("="*80)
+        print(f"筛选因子配置：使用 config.py 中的配置")
+        print(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
+        print(f"排序方式: {[f[1] for f in config.screening_factors]}")
+        print("="*80)
+        
+        for factor_name in filter_factor_names:
+            for factor_type in filter_factor_types:
+                for keep_condition in filter_keep_conditions:
+                    for filter_rule in filter_rules:
+                        print(f"\n{'='*80}")
+                        print(f"开始优化过滤因子: {factor_name}")
+                        print(f"因子类型: {factor_type}")
+                        print(f"参数范围: {list(filter_param_values)}")
+                        print(f"过滤规则: {filter_rule}")
+                        print(f"保留条件: {keep_condition}")
+                        print(f"{'='*80}")
+                        
+                        results_df, csv_path, image_path = run_simple_optimization(
+                            factor_name=factor_name,
+                            param_values=filter_param_values,
+                            target_metric='sharpe_ratio',
+                            factor_type=factor_type,
+                            filter_rule=filter_rule,
+                            keep_condition=keep_condition,
+                            output_dir=OUTPUT_DIR
+                        )
+                        
+                        print(f"\n过滤因子 {factor_name} (factor_type={factor_type}, keep_condition={keep_condition}) 优化完成！")
+                        print(f"结果文件: {csv_path}")
+                        print(f"图表文件: {image_path}")
+    else:
+        # ====================================================================================================
+        # 执行筛选因子优化（区域2）
+        # ====================================================================================================
+        
+        print("\n" + "="*80)
+        print("【模式：筛选因子优化】开始执行筛选因子优化（用于排序选股）")
+        print("="*80)
+        print(f"过滤因子配置：使用 config.py 中的配置")
+        print(f"前置过滤因子: {[f[0] for f in config.pre_filter_factors]}")
+        print(f"后置过滤因子: {[f[0] for f in config.post_filter_factors]}")
+        print("="*80)
+        
+        for factor_name in screening_factor_names:
+            for ascending in screening_ascending:
+                print(f"\n{'='*80}")
+                print(f"开始优化筛选因子: {factor_name}")
+                print(f"参数范围: {list(screening_param_values)}")
+                print(f"排序方式: {'升序' if ascending else '降序'}")
+                print(f"{'='*80}")
+                
+                results_df, csv_path, image_path = run_simple_optimization(
+                    factor_name=factor_name,
+                    param_values=screening_param_values,
+                    target_metric='sharpe_ratio',
+                    factor_type='screening',
+                    keep_condition=None,
+                    ascending=ascending,
+                    output_dir=OUTPUT_DIR
+                )
+                
+                print(f"\n筛选因子 {factor_name} (ascending={ascending}) 优化完成！")
+                print(f"结果文件: {csv_path}")
+                print(f"图表文件: {image_path}")
+    
+    print("\n" + "="*80)
+    print("所有因子优化完成！")
+    print("="*80)
+
+
+
+

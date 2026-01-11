@@ -4,114 +4,24 @@
 
 import warnings
 import os
-import pandas as pd
-from tqdm import tqdm
 from datetime import datetime
+
+import pandas as pd
 import openpyxl
+from tqdm import tqdm
+
+import config
+from program.step1_prepare_data import prepare_data
+from program.step2_calculate_factors import calc_factors
+from program.step3_select_fund import select_funds
+from program.step4_simulate_performance import evaluate_strategy_detailed, save_backtest_results_to_excel
+from program.utils.wechat_notifier import WeChatNotifier
 
 # 创建必要的目录
 os.makedirs(r'D:\TraeCode\基金轮动\data\回测结果', exist_ok=True)
 os.makedirs(r'D:\TraeCode\基金轮动\data\参数搜索结果', exist_ok=True)
 os.makedirs(r'D:\TraeCode\基金轮动\data\参数调优结果', exist_ok=True)
-os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
-
-# 导入回测结果路径、配置模型、日志记录器
-import config
-import os
-import pandas as pd
-# 导入数据准备、因子计算、选币模块、回测模块的主要函数
-from program.step1_prepare_data import prepare_data
-from program.step2_calculate_factors import calc_factors
-from program.step3_select_fund import select_funds
-from program.step4_simulate_performance import evaluate_strategy_detailed
-from wechat_notifier import WeChatNotifier
-
-
-def save_backtest_results_to_excel(evaluation_results, config, holdings_df=None):
-    """
-    将回测结果保存到Excel文件中
-    
-    Parameters:
-    evaluation_results (dict): 评估结果字典
-    config (module): 配置模块
-    holdings_df (pd.DataFrame): 持仓数据（可选）
-    
-    Returns:
-    str: Excel文件路径
-    """
-    # Excel文件路径
-    excel_path = r'D:\TraeCode\基金轮动\data\回测结果\回测结果汇总.xlsx'
-    
-    # 获取当前时间
-    current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    
-    # 提取评估结果
-    eval_result = evaluation_results['evaluation']
-    
-    # 准备保存的数据
-    result_data = {
-        '运行时间': current_time,
-        '回测名称': getattr(config, 'backtest_name', '未命名'),
-        '开始日期': getattr(config, 'start_date', ''),
-        '结束日期': getattr(config, 'end_date', ''),
-        '初始资金': getattr(config, 'initial_usdt', 0),
-        '持仓周期': getattr(config, 'holding_period', 0),
-        '最大持仓数': getattr(config, 'max_holding_count', 0),
-        '资金重新分配': getattr(config, 'reallocate_funds', False),
-        '前置过滤因子': str(getattr(config, 'pre_filter_factors', [])),
-        '筛选因子': str(getattr(config, 'screening_factors', [])),
-        '后置过滤因子': str(getattr(config, 'post_filter_factors', [])),
-        '累计净值': eval_result['cumulative_net_value'],
-        '年化收益率(%)': eval_result['annual_return'],
-        '最大回撤(%)': eval_result['max_drawdown'],
-        '最大回撤开始时间': eval_result['max_drawdown_start'],
-        '最大回撤结束时间': eval_result['max_drawdown_end'],
-        '年化收益/回撤比': eval_result['annual_return']/abs(eval_result['max_drawdown']) if eval_result['max_drawdown'] != 0 else None,
-        '夏普比率': eval_result.get('sharpe_ratio', 0),
-        '盈利周期数': eval_result['winning_periods'],
-        '亏损周期数': eval_result['losing_periods'],
-        '胜率(%)': eval_result['win_rate'],
-        '每周期平均收益(%)': eval_result['avg_return'],
-        '盈亏收益比': eval_result['profit_loss_ratio'],
-        '单周期最大盈利(%)': eval_result['max_profit'],
-        '单周期最大亏损(%)': eval_result['max_loss'],
-        '收益率标准差(%)': eval_result['std_dev'],
-    }
-    
-    # 如果有持仓数据，添加调仓次数
-    if holdings_df is not None and not holdings_df.empty:
-        # 计算调仓次数（非空持仓记录数）
-        non_empty_holdings = holdings_df[holdings_df['fund_code'] != '']
-        result_data['调仓次数'] = len(non_empty_holdings)
-    else:
-        result_data['调仓次数'] = 0
-    
-    # 转换为DataFrame
-    result_df = pd.DataFrame([result_data])
-    
-    # 检查文件是否存在
-    if os.path.exists(excel_path):
-        # 读取现有数据
-        try:
-            existing_df = pd.read_excel(excel_path)
-            # 追加新数据
-            combined_df = pd.concat([existing_df, result_df], ignore_index=True)
-        except Exception as e:
-            print(f"读取现有Excel文件失败: {e}，将创建新文件")
-            combined_df = result_df
-    else:
-        # 创建新文件
-        combined_df = result_df
-    
-    # 保存到Excel
-    try:
-        combined_df.to_excel(excel_path, index=False, engine='openpyxl')
-        print(f"\n回测结果已保存到: {excel_path}")
-        return excel_path
-    except Exception as e:
-        print(f"保存Excel文件失败: {e}")
-        return None
-
+os.makedirs(r'D:\TraeCode\基金轮动\data\因子分析结果', exist_ok=True)
 
 
 # ====================================================================================================
@@ -145,15 +55,14 @@ if __name__ == '__main__':
     print('回测系统启动中，稍等...')
     
     # 初始化企业微信通知器
-    webhook_url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=5ae271cc-c89e-4f1e-bdc1-0798d956b85a"
+    webhook_url = config.notification_config.get('webhook_url', '')
     notifier = WeChatNotifier(webhook_url)
 
     # ====================================================================================================
     # 1. 数据准备
     # ====================================================================================================
     # 检查是否存在缓存的市场数据HDF文件
-
-    # fund_data = prepare_data(config)
+    fund_data = prepare_data(config)
 
     # ====================================================================================================
     # 2. 因子计算
@@ -236,12 +145,15 @@ if __name__ == '__main__':
         print("\n开始保存回测结果到Excel...")
         excel_path = save_backtest_results_to_excel(evaluation_results, config, holdings_df)
         
-        # ====================================================================================================
-        # 5. 发送企业微信通知
+        # ====================================================================================================        # 5. 发送企业微信通知
         # ====================================================================================================
         print("\n开始发送企业微信通知...")
-        notifier.send_backtest_notification(evaluation_results, holdings_df, config)
+        # 传递 capital_curve 和 last_rebalance_date 给 send_backtest_notification 方法
+        last_rebalance_date = selection_results.get('last_rebalance_date', None)
+        notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
         print("企业微信通知发送完成")
+        
+
     else:
         print("\n策略评价================")
         print("未能获取资金曲线数据，无法进行策略评价")

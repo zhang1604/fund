@@ -17,18 +17,141 @@
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    ('ILLIQ', 40, 'pct:>80', True),  # 保留收盘价排名前50%的数据
-
+    # ('MACDDif', 20, 'pct:<80', True),  # 保留收盘价排名前50%的数据
+    ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
+    # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
 ]
 
 # 筛选因子配置
 # 格式: (因子名称, 排序方式, 因子参数, 因子权重)
 # 排序方式: True为升序(从小到大), False为降序(从大到小)
 # 举例: ('VWapBias', False, 600, 0.5)
+# 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-    ('PctChange', False, 30, 0.2),   # 1日涨跌幅，降序，权重0.5
-    ('UpTimeRatio', False, 60, 0.8),   # 5日涨跌幅，降序，权重0.3
-    ('SVWapBias', False, 20, 0.5),  # 20日涨跌幅，降序，权重0.2
+    # 所有因子，自动生成
+    # ('9_SharpeMomentum', False, 20, 0.5),
+    # ('ADX', False, 14, 0.5),
+    # ('AO', False, 20, 0.5),
+    # ('ATR', False, 20, 0.5),
+    # ('AdxMinus', False, 14, 0.5),
+    # ('AdxPlus', False, 14, 0.5),
+    # ('AdxVolWaves', False, 20, 0.5),
+    # ('Alpha006', False, 20, 0.5),
+    # ('Alpha101', False, 20, 0.5),
+    # ('AmtShk', False, (5, 20), 0.5),  # 需要2个参数，作为元组传入
+    # ('Amv', False, 20, 0.5),
+    # ('AtrCloseRatio', False, 30, 0.5),
+    # ('BOP', False, 20, 0.5),
+    # ('BearishComposite', False, 20, 0.5),
+    # ('BearishCompositeSingle', False, 20, 0.5),
+    # ('Bias', False, 20, 0.5),
+    # ('BiasSma', False, 20, 0.5),
+    # ('Boll', False, 20, 0.5),
+    # ('Bolling', False, 20, 0.5),
+    # ('bias_signal', True, 20, 1),
+    # ('BOLL_Width', False, 20, 0.5),
+    # ('BreakoutPct', False, 20, 0.5),
+    # ('Cci', False, 14, 0.5),
+    # ('Cci_EMA', False, 100, 0.5),
+    # ('CciBiasDiff', False, 14, 0.5),
+    # ('CciBiasDiffStd', False, 14, 0.5),
+    # ('CciBiasRatio', False, 30, 0.5),
+    # ('CciBiasRatioStd', False, 30, 0.5),
+    # ('Cci_v3', False, 14, 0.5),
+    # ('Cci_v4', False, 14, 0.5),
+    # ('Cci_v5', False, 14, 0.5),
+    # ('CirculatingMcap', False, 20, 0.5),
+    # ('ClosePctChangeMax', False, 30, 0.5),
+    # ('Cmo', False, 20, 0.5),
+    # ('DaXueSheng', False, 20, 0.5),
+    # ('Dmom', False, 20, 0.5),
+    # ('Drawdown', True, 20, 0.5),
+    # ('DownTimeRatio', False, 30, 0.5),
+    # ('ER', False, 20, 0.5),
+    # ('Ema7Slope', False, 7, 0.5),
+    # ('GainLossRatio', False, 30, 0.5),
+    # ('Hdd', False, 20, 0.5),
+    # ('ILLIQ', False, 20, 0.5),
+    # ('ILLQStd', False, 40, 0.5),
+    # ('Ichimoku', False, 20, 0.5),
+    # ('Kdj', False, 14, 0.5),
+    # ('KdjJ', False, 9, 0.5),
+    # ('Keltnerchannel', False, 20, 0.5),
+    # ('MAAMT', False, 20, 0.5),
+    # ('MA_Alignment', False, 20, 0.5),
+    # ('MA_Cross', False, (40, 400), 0.5),  # 需要2个参数，作为元组传入
+    # ('MACDDif', False, 12, 0.5),
+    # ('MaSlope', False, 20, 0.5),
+    # ('MarketVolumeGrowth', False, 20, 0.5),
+    # ('MaxDrawdown', True, 60, 0.5),
+    # ('MLRsi', False, (14, True, 'Ema', 4, 6, 15, 85, 5, 8, 800, 1500), 0.5),  # 需要11个参数，作为元组传入
+    # ('NatGator', False, 20, 0.5),
+    # ('NATR_Pct', True, 20,1 ),
+    # ('PctChange', False, 30, 0.5),
+    # ('PctChangeABSMax', False, 30, 0.5),
+    # ('PctChangeMax', False, 30, 0.5),
+    # ('PctMax', False, 30, 0.5),
+
+    # # ('PriceMean', False, 20, 0.5),
+
+    # ('PSY', False, 12, 0.5),
+    # ('QuoteVolumeMean', False, 20, 0.5),
+    # ('QuoteVolumeMeanQ', False, 72, 0.5),
+    # ('QuoteVolumeTpBias', False, 20, 0.5),
+    # ('QuoteVolumeVar', False, 20, 0.5),
+    # ('Rejection_Max', False, 20, 0.5),
+    # ('ResidualVolatility', True, 20, 0.5),
+    ('Rsi', False, 14, 1)
+
+    # # ('Rsrs', False, (20, 60), 0.5),  # 需要2个参数，作为元组传入
+
+    # ('Rsrs_std', False, 20, 0.5),
+    # ('SVWapBias', False, 20, 1),
+
+    # # ('Spread', False, 20, 0.5),
+    # # ('Srsr', False, 20, 0.5),
+
+    # ('TMV', False, 20, 0.5),
+    # ('TrendConfirm', False, 20, 0.5),
+    # ('Trend_score', False, 20, 0.5),
+    # ('Trend_score2', False, 20, 0.5),
+    # ('TurnoverRate', False, 20, 0.5),
+    # ('UpRatio', False, 60, 0.5),
+    # ('UpTimeRatio', False, 30, 0.5),
+    # ('UpVolRatio', False, 20, 0.5),
+    # ('VAB_Peak', False, 20, 0.5),
+    # ('VP_Momentum_Ratio', False, (20, 20, 20), 0.5),  # 需要3个参数，作为元组传入
+
+    # # ('VWapBias', False, 600, 0.5),
+
+    # ('VWapBias_Optimized', False, 20, 0.5),
+    # ('Vatsm', False, 20, 0.5),
+    # ('VegasTunnelBias', False, 20, 0.5),
+    # ('Vlt', False, 20, 0.5),
+
+    # # ('Volatility', True, 20, 0.5),
+
+    # ('Volume', False, 20, 0.5),
+    # ('VolumeMeanD', False, 20, 0.5),
+    # ('VolumeMeanRatio', False, 20, 0.5),
+    # ('VolumeMeanRatio_fall', False, 20, 0.5),
+    # ('VolumeStdRatio', False, 20, 0.5),
+    # ('VolumeUP', False, 20, 0.5),
+    # ('VolumeUpTimeRatio', False, 20, 0.5),
+    # ('Volume_RS', False, 20, 0.5),
+    # ('Volume_Ratio', False, 20, 0.5),
+    # ('Vr', False, 20, 0.5),
+    # ('Week_High', False, 20, 0.5),
+    # ('WeightedFrequency', False, 20, 0.5),
+    # ('Z-CCI_EMA', False, 14, 0.5),
+    # ('ZfAbsMean', False, 20, 0.5),
+    # ('Zfstd', False, 20, 0.5),
+    # ('alpha_9', False, 20, 0.5),
+    # ('bias_signal', False, 20, 0.5),
+    # ('cdyh-Vatsm', False, 20, 0.5),
+    # ('多头止盈', False, 20, 0.5),
+    # ('改良的VWBias', False, 20, 0.5),
+    # ('roc', False, 20, 0.5),
 ]
 
 # 后置过滤因子配置
@@ -43,8 +166,13 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    ('UpTimeRatio', 20, 'val:<0.5', False),
-    # ('Volume_Ratio', 20, 'rank:<=10', False),
+    ('ATR', 18, 'pct:>50', False),  # 保留收盘价排名前50%的数据
+    # ('Zfstd', 20, 'rank:<=8', True),  # 保留收盘价排名前50%的数据
+    # ('ILLIQ', 20, 'rank:<=8', True),  # 保留收盘价排名前50%的数据
+    # ('VolumeUpTimeRatio', 20, 'rank:<=10', False),  # 保留收盘价排名前50%的数据
+    # ('Kdj', 20, 'rank:<=10', False),  # 保留收盘价排名前50%的数据
+    # ('TrendConfirm', 20, 'rank:<=8', False),  # 保留收盘价排名前50%的数据
+    # ('Cci', 95, 'rank:<=8', False),  # 保留收盘价排名前50%的数据
 
 ]
 
@@ -60,8 +188,8 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 10,  # 持仓周期（天数）
-    'max_holding_count': 10,  # 最大持仓基金数量
+    'holding_period': 8,  # 持仓周期（天数）
+    'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
 }
@@ -71,8 +199,8 @@ holding_config = {
 # ====================================================================================================
 
 backtest_time_config = {
-    'start_date': '2021-01-01',  # 回测开始时间
-    'end_date': '2025-12-31',  # 回测结束时间
+    'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
+    'end_date': '2095-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
 
 # ====================================================================================================
@@ -80,9 +208,19 @@ backtest_time_config = {
 # ====================================================================================================
 
 data_config = {
-    'fund_path': r"E:\fund\fund-in-candle-csv-",  # 基金数据路径
-    'black_list': ['债', '货币', '短融'],  # 基金交易拉黑名单
-    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除）
+    # 'fund_path': r"E:\fund\fund-in-candle-csv-（含货币）",  # 基金数据路径
+    'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_dataz中获取数据路径
+    # 'fund_path': f'data/fund-in-candle-csv',  # 基金数据路径
+
+    'start_date': '2021-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
+
+    # 'fund_type': ['股票型', '债券型', '货币型'],  # 基金类型筛选（支持单个字符串或列表）.step1中加载数据时过滤
+    'fund_type': ['股票型'],  # 基金类型筛选（支持单个字符串或列表，如：'股票型' 或 ['股票型', '债券型']）
+
+    # 'black_list': ['债', '货币', '短融'],  # 基金交易拉黑名单
+    'black_list': [],  # 基金交易拉黑名单，step1中data_wrangling中过滤
+
+    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
 }
 
 # ====================================================================================================
@@ -98,10 +236,9 @@ strategy_config = {
 # ====================================================================================================
 
 capital_config = {
-    'initial_usdt': 100000,  # 初始资金
+    'initial_usdt': 10000,  # 初始资金
     'leverage': 1,  # 杠杆数
-    'spot_c_rate': 1 / 1000,  # 现货手续费(包含滑点)
-    'swap_c_rate': 6 / 10000,  # 合约手续费(包含滑点)
+    'spot_c_rate': 5 / 1000,  # 现货手续费(包含滑点)
 }
 
 # ====================================================================================================
@@ -110,6 +247,15 @@ capital_config = {
 
 output_config = {
     'output_path': 'data/回测结果',  # 输出路径
+}
+
+# ====================================================================================================
+# 通知配置
+# ====================================================================================================
+
+notification_config = {
+    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=df76459f-afd1-48c7-8d82-3caf1b1c1d15', 
+     # 企业微信机器人webhook地址
 }
 
 # ====================================================================================================
@@ -124,6 +270,7 @@ config = {
     'strategy': strategy_config,
     'capital': capital_config,
     'output': output_config,
+    'notification': notification_config,
 }
 
 # ====================================================================================================
@@ -152,7 +299,6 @@ backtest_name = strategy_config['backtest_name']
 initial_usdt = capital_config['initial_usdt']
 leverage = capital_config['leverage']
 spot_c_rate = capital_config['spot_c_rate']
-swap_c_rate = capital_config['swap_c_rate']
 
 # 输出配置
 output_path = output_config['output_path']

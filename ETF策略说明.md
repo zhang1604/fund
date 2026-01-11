@@ -282,3 +282,79 @@ holding_period = '1W'  # 持仓周期为天"1D"、周"1W"、月"1M"
      ```
 
 这些修复和新增功能确保了策略能够正确运行并产生有效的基金筛选结果，同时大幅提升了用户体验和回测效率。
+
+### 2026年1月重要更新
+1. **数据获取方式升级**
+   - 问题：原使用 akshare 获取基金数据存在除权问题，数据不准确
+   - 解决方案：改用 mootdx 库获取基金数据，提高数据准确性和稳定性
+   - 代码改进：
+     ```python
+     from mootdx.quotes import Quotes
+     client = Quotes.factory(market='std')
+     
+     def getklinse(symbol, start_date, end_date):
+         data = client.bars(symbol=symbol, frequency=9, start=start_date, offset=100)
+     ```
+
+2. **数据获取优化**
+   - 新增：批量获取从2020年开始的历史数据，不再限制为最新500条
+   - 新增：每获取50个基金数据后暂停1秒，避免服务器压力过大
+   - 代码改进：
+     ```python
+     for i, symbol in enumerate(symbols):
+         data = getklinse(symbol, start_date, end_date)
+         if (i + 1) % 50 == 0:
+             time.sleep(1)
+     ```
+
+3. **代码模块化重构**
+   - 问题：backtest.py 中功能过于集中，代码可维护性差
+   - 解决方案：将 save_backtest_results_to_excel 函数移至 step4_simulate_performance.py
+   - 优化：整理 backtest.py 的 import 语句，遵循 PEP 8 标准
+   - 优化：将 webhook_url 配置移至 config.py，实现配置集中管理
+
+4. **进度条功能增强**
+   - 新增：为前置过滤、因子聚合、后置过滤函数添加进度条显示
+   - 优化：每个函数只显示一个总进度条，避免多个进度条造成视觉混乱
+   - 代码改进：
+     ```python
+     from tqdm import tqdm
+     
+     def delete_pre_filter(fund_data, pre_filter_factors):
+         for symbol in tqdm(fund_data.keys(), desc="前置过滤"):
+             # 处理逻辑
+     ```
+
+5. **因子优化模块重构**
+   - 新增：将过滤因子和筛选因子拆分成两个独立配置区域
+   - 新增：添加开关控制，支持互斥启动区域1（过滤因子优化）或区域2（筛选因子优化）
+   - 优化：未开启的优化区域自动使用 config.py 中的参数配置
+   - 代码改进：
+     ```python
+     # 开关控制：True=开启过滤因子优化，False=开启筛选因子优化
+     ENABLE_FILTER_OPTIMIZATION = True
+     
+     if ENABLE_FILTER_OPTIMIZATION:
+         # 执行过滤因子优化
+         filter_factor_names = ['MACDDif', 'Rsi']
+         # 筛选因子使用 config.py 配置
+     else:
+         # 执行筛选因子优化
+         screening_factor_names = ['bias_signal', 'ADX']
+         # 过滤因子使用 config.py 配置
+     ```
+
+6. **输出目录配置优化**
+   - 优化：将 output_dir 配置移至 if __name__ == '__main__': 中，方便用户自定义输出路径
+   - 代码改进：
+     ```python
+     if __name__ == '__main__':
+         OUTPUT_DIR = 'data/参数搜索结果'
+         results_df, csv_path, image_path = run_simple_optimization(
+             factor_name=factor_name,
+             param_values=param_values,
+             output_dir=OUTPUT_DIR
+         )
+     ```
+
+这些更新进一步提升了策略框架的模块化程度、可维护性和用户体验，使参数优化更加灵活高效。

@@ -20,35 +20,46 @@ def load_fund_data():
     fund_data = {}
     success_count = 0
     skip_count = 0
+    type_skip_count = 0
     
-    # 检查基金数据路径是否存在
+    fund_type_filter = config.data_config.get('fund_type', ['股票型'])
+    
     if not os.path.exists(fund_path):
         print(f"基金数据路径不存在: {fund_path}")
         return fund_data
     
-    # 获取所有CSV文件
     csv_files = [f for f in os.listdir(fund_path) if f.endswith('.csv')]
     
-    # 使用进度条显示加载进度
     print("正在加载基金数据...")
     for file_name in tqdm(csv_files, desc="加载基金数据"):
         file_path = os.path.join(fund_path, file_name)
         try:
-            # 读取基金数据
             df = pd.read_csv(file_path)
             
-            # 解析基金代码和名称
-            symbol = df['symbol'].iloc[0] if not df.empty else 'unknown'
-            name = df['name'].iloc[0] if not df.empty else 'unknown'
+            if df.empty:
+                skip_count += 1
+                continue
             
-            # 添加到基金数据字典
+            symbol = df['symbol'].iloc[0]
+            name = df['name'].iloc[0]
+            fund_type = df['type'].iloc[0] if 'type' in df.columns else 'unknown'
+            
+            if isinstance(fund_type_filter, list):
+                if fund_type not in fund_type_filter:
+                    type_skip_count += 1
+                    continue
+            else:
+                if fund_type != fund_type_filter:
+                    type_skip_count += 1
+                    continue
+            
             fund_data[symbol] = df
             success_count += 1
         except Exception as e:
             print(f"加载基金数据失败 {file_name}: {str(e)}")
             skip_count += 1
     
-    print(f"基金数据加载完成，成功加载 {success_count} 只基金，跳过 {skip_count} 只基金")
+    print(f"基金数据加载完成，成功加载 {success_count} 只基金，类型不符跳过 {type_skip_count} 只基金，其他跳过 {skip_count} 只基金")
     return fund_data
 
 def data_wrangling(fund_data):
@@ -155,6 +166,3 @@ def prepare_data(config_module):
     
     return cleaned_data
     
-    print(f"数据准备完成，剔除数据不足基金后，共处理 {len(cleaned_data)} 只基金")
-    
-    return cleaned_data
