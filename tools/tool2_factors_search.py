@@ -421,7 +421,7 @@ if __name__ == '__main__':
     # ====================================================================================================
     
     # 设置输出目录路径
-    OUTPUT_DIR = 'data/参数搜索结果/allfactors'
+    OUTPUT_DIR = r'data\参数搜索结果\test_post_filter'
     
     # ====================================================================================================
     # 优化开关配置
@@ -429,7 +429,7 @@ if __name__ == '__main__':
     
     # 开关控制：True=开启过滤因子优化，False=开启筛选因子优化
     # 只能选择其中一个开启，不能同时开启
-    ENABLE_FILTER_OPTIMIZATION = False  # 设置为False则开启筛选因子优化
+    ENABLE_FILTER_OPTIMIZATION = True  # 设置为False则开启筛选因子优化
     
     # ====================================================================================================
     # 区域1：过滤因子配置（前置过滤和后置过滤）
@@ -438,39 +438,56 @@ if __name__ == '__main__':
     if ENABLE_FILTER_OPTIMIZATION:
         # 开启过滤因子优化时，定义要优化的过滤因子列表和参数范围
         filter_factor_names = [
-            # 'bias_signal'
+            # 'bias_signal',
             # '9_SharpeMomentum', 
-            # 'ADX', 'AO', 'ATR','Rsi'
+            # 'ADX', 
+            # 'AO', 'ATR',
             #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
             # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
-            # 'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            # 'BearishCompositeSingle', 
+            'Bias', 
+            # 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
             # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
-            # 'CciBiasRatio', 'CciBiasRatioStd', 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
+            # 'CciBiasRatio',
+            #  'CciBiasRatioStd', 
+            #  'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
             # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
-            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
+            # 'ER', 
+            'Ema7Slope',
+            #  'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
             # 'KdjJ', 'MAAMT', 'MA_Alignment', 
             # 'MACDDif', 
             # 'MaSlope',
-            # 'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
+            # 'MarketVolumeGrowth', 'MaxDrawdown', 
+            # 'NatGator', 
+            # 'NATR_Pct', 'PctChange',
             # 'PctChangeABSMax', 'PctChangeMax',
             #  'PctMax', 'PSY', 'QuoteVolumeMean',
             # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
             # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
             #  'SVWapBias',
-            #  'TMV', 'TrendConfirm',
-            # 'Trend_score', 'Trend_score2', 
+             'TMV',
+            #  'TrendConfirm',
+            'Trend_score', 
+            # 'Trend_score2', 
             # 'TurnoverRate',
-            #  'UpRatio', 'UpTimeRatio', 'UpVolRatio',
-            # 'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
-            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS', 
+            #  'UpRatio', 'UpTimeRatio', 
+            # 'UpVolRatio',
+            # 'VAB_Peak', 
+            # 'VWapBias_Optimized', 
+            # 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
+            # 'VolumeMeanRatio_fall', 
+            # 'VolumeStdRatio', 'VolumeUP', 'Volume_RS', 
             # 'Volume_Ratio',
-            # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
+            # 'Vr',
+            #  'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
             # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
         ]
-        filter_param_values = range(20, 21, 10)  # 参数范围：20, 21, 22
+        filter_param_values = range(5, 71, 5)  # 参数范围：20, 21, 22
         filter_rules = ['rank:<5']  # 过滤规则：保留百分位数大于60%的数据
-        filter_keep_conditions = [False, True]  # 保留满足条件的数据，前置后置过滤专用
-        filter_factor_types = ['pre_filter', 'post_filter']  # 过滤因子类型：前置过滤或后置过滤
+        filter_keep_conditions = [False]  # 保留满足条件的数据，前置后置过滤专用
+        # filter_factor_types = ['pre_filter']  # 过滤因子类型：前置过滤或后置过滤
+        filter_factor_types = ['post_filter']  # 过滤因子类型：前置过滤或后置过滤
     else:
         # 关闭过滤因子优化时，从config.py读取配置
         filter_factor_names = []
@@ -486,18 +503,21 @@ if __name__ == '__main__':
     if not ENABLE_FILTER_OPTIMIZATION:
         # 开启筛选因子优化时，定义要优化的筛选因子列表和参数范围
         screening_factor_names = [
-            'bias_signal'
-            '9_SharpeMomentum', 
-            'ADX', 'AO', 'ATR','Rsi'
-             'AdxMinus', 'AdxPlus', 'AdxVolWaves',
-            'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
-            'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
-            'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
-            # 'CciBiasRatio', 'CciBiasRatioStd', 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
+            # 'bias_signal'
+            # '9_SharpeMomentum',
+            # 'ADX', 'AO', 'ATR','Rsi'
+            #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
+            # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
+            # 'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
+            # 'CciBiasRatio', 
+            'CciBiasRatioStd', 
+            # 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
             # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
-            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
-            # 'KdjJ', 'MAAMT', 'MA_Alignment', 
-            # 'MACDDif', 
+            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku',
+            # 'Kdj',
+            # 'KdjJ', 'MAAMT', 'MA_Alignment',
+            # 'MACDDif',
             # 'MaSlope',
             # 'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
             # 'PctChangeABSMax', 'PctChangeMax',
@@ -506,16 +526,16 @@ if __name__ == '__main__':
             # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
             #  'SVWapBias',
             #  'TMV', 'TrendConfirm',
-            # 'Trend_score', 'Trend_score2', 
+            # 'Trend_score', 'Trend_score2',
             # 'TurnoverRate',
             #  'UpRatio', 'UpTimeRatio', 'UpVolRatio',
             # 'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
-            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS', 
+            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS',
             # 'Volume_Ratio',
             # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
             # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
         ]
-        screening_param_values = range(20, 21, 10)  # 参数范围：20, 21, 22
+        screening_param_values = range(10, 91, 81)  # 参数范围：20, 21, 22
         screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
     else:
         # 关闭筛选因子优化时，从config.py读取配置

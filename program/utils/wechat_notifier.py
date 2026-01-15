@@ -302,3 +302,90 @@ class WeChatNotifier:
         except Exception as e:
             print(f"构建调仓通知消息时出错: {str(e)}")
             return False
+    
+    def send_multiple_configs_summary(self, all_results):
+        """
+        发送多配置回测结果汇总通知到企业微信
+        
+        Parameters:
+        all_results (list): 所有配置的运行结果列表
+        
+        Returns:
+        bool: 是否发送成功
+        """
+        try:
+            content = f"""## 📊 基金轮动多配置策略回测结果汇总
+            
+**汇总时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+
+---
+
+### 📈 总体统计
+
+| 指标 | 数值 |
+|------|------|
+| 总配置数 | {len(all_results)} |
+| 成功运行 | {len([r for r in all_results if r.get('success', False)])} |
+| 运行失败 | {len([r for r in all_results if not r.get('success', False)])} |
+
+---
+
+### 🏆 策略表现排名
+
+| 排名 | 配置名称 | 累积净值 | 年化收益 | 最大回撤 | 年化收益/回撤比 | 夏普比率 |
+|------|----------|----------|----------|----------|----------------|----------|
+"""
+            
+            # 筛选成功的结果并按年化收益排序
+            successful_results = [r for r in all_results if r.get('success', False) and r.get('evaluation')]
+            
+            # 按年化收益降序排序
+            successful_results.sort(key=lambda x: x['evaluation'].get('annual_return', 0), reverse=True)
+            
+            # 添加排名信息
+            for i, result in enumerate(successful_results, 1):
+                eval_result = result['evaluation']
+                config_name = result['config_name']
+                
+                # 计算年化收益/回撤比
+                annual_return = eval_result.get('annual_return', 0)
+                max_drawdown = eval_result.get('max_drawdown', 0)
+                profit_drawdown_ratio = annual_return / abs(max_drawdown) if max_drawdown != 0 else 0
+                
+                content += f"| {i} | {config_name} | {eval_result.get('cumulative_net_value', 0):.2f} | {annual_return:.2f}% | {max_drawdown:.2f}% | {profit_drawdown_ratio:.2f} | {eval_result.get('sharpe_ratio', 0):.2f} |\n"
+            
+            # 添加失败配置信息
+            failed_results = [r for r in all_results if not r.get('success', False)]
+            if failed_results:
+                content += "\n---\n\n### ❌ 运行失败的配置\n\n"
+                for result in failed_results:
+                    content += f"- **{result['config_name']}**: {result.get('error', '未知错误')}\n"
+            
+            # 添加最佳配置的详细信息
+            if successful_results:
+                best_result = successful_results[0]
+                best_eval = best_result['evaluation']
+                
+                content += f"\n---\n\n### 🥇 最佳配置详情: {best_result['config_name']}\n\n"
+                content += f"- 累积净值: {best_eval.get('cumulative_net_value', 0):.2f}\n"
+                content += f"- 年化收益: {best_eval.get('annual_return', 0):.2f}%\n"
+                content += f"- 最大回撤: {best_eval.get('max_drawdown', 0):.2f}%\n"
+                content += f"- 最大回撤开始时间: {best_eval.get('max_drawdown_start', 'N/A')}\n"
+                content += f"- 最大回撤结束时间: {best_eval.get('max_drawdown_end', 'N/A')}\n"
+                content += f"- 年化收益/回撤比: {best_eval.get('annual_return', 0) / abs(best_eval.get('max_drawdown', 1)):.2f}\n"
+                content += f"- 夏普比率: {best_eval.get('sharpe_ratio', 0):.2f}\n"
+                content += f"- 胜率: {best_eval.get('win_rate', 0):.2f}%\n"
+                content += f"- 盈亏收益比: {best_eval.get('profit_loss_ratio', 0):.2f}\n"
+                content += f"- 单周期最大盈利: {best_eval.get('max_profit', 0):.2f}%\n"
+                content += f"- 单周期最大亏损: {best_eval.get('max_loss', 0):.2f}%\n"
+                content += f"- 盈利周期数: {best_eval.get('winning_periods', 0)}\n"
+                content += f"- 亏损周期数: {best_eval.get('losing_periods', 0)}\n"
+                content += f"- 每周期平均收益: {best_eval.get('avg_return', 0):.2f}%\n"
+                content += f"- 收益率标准差: {best_eval.get('std_dev', 0):.2f}%\n"
+            
+            # 发送消息
+            return self.send_markdown_message(content)
+            
+        except Exception as e:
+            print(f"构建多配置汇总通知消息时出错: {str(e)}")
+            return False

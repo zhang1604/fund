@@ -17,7 +17,7 @@
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    # ('MACDDif', 20, 'pct:<80', True),  # 保留收盘价排名前50%的数据
+    # ('Vr', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
     ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
     # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
 ]
@@ -54,7 +54,9 @@ screening_factors = [
     # ('Cci', False, 14, 0.5),
     # ('Cci_EMA', False, 100, 0.5),
     # ('CciBiasDiff', False, 14, 0.5),
-    # ('CciBiasDiffStd', False, 14, 0.5),
+
+    # ('CciBiasRatioStd', True, 20, 1),
+
     # ('CciBiasRatio', False, 30, 0.5),
     # ('CciBiasRatioStd', False, 30, 0.5),
     # ('Cci_v3', False, 14, 0.5),
@@ -75,7 +77,7 @@ screening_factors = [
     # ('ILLQStd', False, 40, 0.5),
     # ('Ichimoku', False, 20, 0.5),
     # ('Kdj', False, 14, 0.5),
-    # ('KdjJ', False, 9, 0.5),
+    # ('KdjJ', True, 20, 1),
     # ('Keltnerchannel', False, 20, 0.5),
     # ('MAAMT', False, 20, 0.5),
     # ('MA_Alignment', False, 20, 0.5),
@@ -167,7 +169,7 @@ screening_factors = [
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
     ('ATR', 18, 'pct:>50', False),  # 保留收盘价排名前50%的数据
-    # ('Zfstd', 20, 'rank:<=8', True),  # 保留收盘价排名前50%的数据
+    # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ILLIQ', 20, 'rank:<=8', True),  # 保留收盘价排名前50%的数据
     # ('VolumeUpTimeRatio', 20, 'rank:<=10', False),  # 保留收盘价排名前50%的数据
     # ('Kdj', 20, 'rank:<=10', False),  # 保留收盘价排名前50%的数据
@@ -189,7 +191,7 @@ factor_config = {
 
 holding_config = {
     'holding_period': 8,  # 持仓周期（天数）
-    'max_holding_count': 5,  # 最大持仓基金数量
+'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
 }
@@ -228,7 +230,7 @@ data_config = {
 # ====================================================================================================
 
 strategy_config = {
-    'backtest_name': '基金后置过滤-优化版',  # 回测组名称
+    'backtest_name': '基金前后过滤',  # 回测组名称
 }
 
 # ====================================================================================================

@@ -29,7 +29,7 @@ from program.step4_simulate_performance import evaluate_strategy_detailed
 
 # 创建输出目录
 program_name = 'test'
-output_dir = f'data/参数调优结果/{program_name}'
+output_dir = f'data\参数调优结果\{program_name}'  
 os.makedirs(output_dir, exist_ok=True)
 
     
@@ -1096,12 +1096,12 @@ def main():
     optimizer = ParameterOptimizer(config)
     
     # 1. 优化持仓周期
-    holding_period_range = range(1, 3, 1)
-    optimizer.optimize_holding_period(holding_period_range)
+    # holding_period_range = range(1, 20, 1)
+    # optimizer.optimize_holding_period(holding_period_range)
     
     # # 2. 优化最大持仓数量
-    # max_holding_count_range = range(1, 11, 1)
-    # optimizer.optimize_max_holding_count(max_holding_count_range)
+    max_holding_count_range = range(1, 11, 1)
+    optimizer.optimize_max_holding_count(max_holding_count_range)
     
     # # 3. 优化资金重新分配
     # optimizer.optimize_reallocate_funds()
@@ -1112,10 +1112,10 @@ def main():
     
     # # 5. 优化前置过滤因子
     # optimizer.optimize_pre_filter_factor(
-    #     factor_name='Volume_Ratio',
+    #     factor_name='Vr',
     #     param_range=[20],
-    #     rule_range=['pct:>50', 'pct:>60', 'pct:>70', 'pct:>80', 'pct:>90'],
-    #     keep_condition_range=[True]
+    #     rule_range=['pct:<10', 'pct:<30', 'pct:<40', 'pct:<50', 'pct:<60', 'pct:<70', 'pct:<80'],
+    #     keep_condition_range=[False]
     # )
     
     # # 6. 优化筛选因子
@@ -1127,10 +1127,10 @@ def main():
     
     # # 7. 优化后置过滤因子
     # optimizer.optimize_post_filter_factor(
-    #     factor_name='TurnoverRate',
-    #     param_range=[20],
-    #     rule_range=['pct:>50', 'pct:>60', 'pct:>70', 'pct:>80', 'pct:>90'],
-    #     keep_condition_range=[True]
+    #     factor_name='Bias',
+    #     param_range=[35],
+    #     rule_range=['rank:<3', 'rank:<4', 'rank:<6', 'rank:<7', 'rank:<8'],
+    #     keep_condition_range=[False]
     # )
     
     # 保存结果
