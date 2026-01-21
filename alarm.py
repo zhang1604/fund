@@ -23,10 +23,8 @@ os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
 # 配置文件列表
 CONFIG_FILES = [
-    'config',  # 默认配置文件
+    # 'config',  # 默认配置文件
     'strategy.config_ADX_RSI_ATR',
-    'strategy.config_ADX_RSI_TurnoverRate',
-    'strategy.config_ADX_RSI_Volume_Ratio',
     'strategy.config_Vr_CciBiasRatioStd_Ema7Slope',
 ]
 
@@ -35,11 +33,7 @@ def get_all_config_files():
     """获取所有配置文件路径"""
     config_files = []
     
-    # 添加默认配置文件
-    default_config = os.path.join(os.path.dirname(__file__), 'config.py')
-    if os.path.exists(default_config):
-        config_files.append(('config', default_config))
-    
+    # 不添加默认配置文件，只使用strategy目录下的配置文件
     # 添加strategy目录下的配置文件
     strategy_dir = os.path.join(os.path.dirname(__file__), 'strategy')
     if os.path.exists(strategy_dir):
@@ -60,7 +54,7 @@ from program.step2_calculate_factors import calc_factors
 from program.step3_select_fund import select_funds
 from program.step4_simulate_performance import evaluate_strategy_detailed
 from program.utils.wechat_notifier import WeChatNotifier
-from program.utils.get_fund_in_data import main as get_fund_in_data_main
+# from program.utils.get_fund_in_data import main as get_fund_in_data_main
 
 def run_backtest(config_module=None, config_name=None, preloaded_data=None):
     """
@@ -96,7 +90,7 @@ def run_backtest(config_module=None, config_name=None, preloaded_data=None):
             fund_data = preloaded_data
         else:
             # 检查是否存在缓存的市场数据HDF文件
-            get_fund_in_data_main()
+            # get_fund_in_data_main()
             fund_data = prepare_data(current_config)
 
         # ====================================================================================================
@@ -259,12 +253,27 @@ def run_multiple_configs(config_files=None):
     """
     依次运行多个配置的回测
     Args:
-        config_files: 配置文件列表，如果为None则使用get_all_config_files()获取所有配置
+        config_files: 配置文件列表，如果为None则使用CONFIG_FILES获取所有配置
     Returns:
         所有配置的运行结果列表
     """
     if config_files is None:
-        config_files = get_all_config_files()
+        # 使用CONFIG_FILES变量中的配置
+        config_files = []
+        for config_name in CONFIG_FILES:
+            # 检查是否是strategy目录下的配置
+            if config_name.startswith('strategy.'):
+                # 获取配置文件名（去掉'strategy.'前缀）
+                config_file_name = config_name.replace('strategy.', '')
+                # 构建配置文件路径
+                config_path = os.path.join(os.path.dirname(__file__), 'strategy', f'{config_file_name}.py')
+                if os.path.exists(config_path):
+                    config_files.append((config_name, config_path))
+            else:
+                # 对于默认配置，使用当前目录下的config.py
+                config_path = os.path.join(os.path.dirname(__file__), f'{config_name}.py')
+                if os.path.exists(config_path):
+                    config_files.append((config_name, config_path))
     
     all_results = []
     shared_data = None  # 用于在多个配置之间共享数据

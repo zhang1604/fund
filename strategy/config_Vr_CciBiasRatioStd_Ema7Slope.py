@@ -89,7 +89,7 @@ data_config = {
 # ====================================================================================================
 
 strategy_config = {
-    'backtest_name': 'CciBiasRatioStd前后过滤',  # 回测组名称
+    'backtest_name': 'Vr_CciBiasRatioStd_Ema7Slope（华宝证券）',  # 回测组名称
 }
 
 # ====================================================================================================
@@ -115,7 +115,7 @@ output_config = {
 # ====================================================================================================
 
 notification_config = {
-    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=df76459f-afd1-48c7-8d82-3caf1b1c1d15', 
+    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b6111cb8-c06c-4bcb-a2fa-94d9993248fa', 
      # 企业微信机器人webhook地址
 }
 

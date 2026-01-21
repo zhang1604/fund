@@ -10,9 +10,12 @@ from tqdm import tqdm
 import config
 from config import fund_path, min_kline_num, black_list, start_date, end_date
 
-def load_fund_data():
+def load_fund_data(config_module):
     """
     从本地加载基金数据
+    
+    Parameters:
+    config_module (module): 配置信息模块
     
     Returns:
     dict: 基金数据字典，key为基金代码，value为对应的DataFrame
@@ -22,7 +25,8 @@ def load_fund_data():
     skip_count = 0
     type_skip_count = 0
     
-    fund_type_filter = config.data_config.get('fund_type', ['股票型'])
+    fund_type_filter = config_module.data_config.get('fund_type', ['股票型'])
+    fund_path = config_module.fund_path
     
     if not os.path.exists(fund_path):
         print(f"基金数据路径不存在: {fund_path}")
@@ -62,12 +66,13 @@ def load_fund_data():
     print(f"基金数据加载完成，成功加载 {success_count} 只基金，类型不符跳过 {type_skip_count} 只基金，其他跳过 {skip_count} 只基金")
     return fund_data
 
-def data_wrangling(fund_data):
+def data_wrangling(fund_data, config_module):
     """
     数据清洗和预处理
     
     Parameters:
     fund_data (dict): 基金数据字典
+    config_module (module): 配置信息模块
     
     Returns:
     dict: 清洗后的基金数据字典
@@ -75,6 +80,11 @@ def data_wrangling(fund_data):
     cleaned_data = {}
     
     # 转换日期格式
+    start_date = config_module.start_date
+    end_date = config_module.end_date
+    black_list = config_module.black_list
+    min_kline_num = config_module.min_kline_num
+    
     start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
     end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')
     
@@ -140,29 +150,34 @@ def save_to_hdf(data):
         for symbol, df in data.items():
             print(f"Symbol: {symbol}, Type: {type(symbol)}")
 
-def prepare_data(config_module):
+def prepare_data(config_module, skip_data_preparation=False):
     """
-    准备数据主函数
+    准备数据主函数，支持条件跳过数据准备
     
     Parameters:
     config_module (module): 配置信息模块
+    skip_data_preparation (bool): 是否跳过数据准备步骤，直接从HDF5文件加载数据
     
     Returns:
     dict: 准备好的基金数据
     """
-    print("开始准备数据...")
-    
-    # 忽略警告
-    warnings.filterwarnings('ignore')
-    
-    # 加载基金数据
-    fund_data = load_fund_data()
-    
-    # 数据清洗和预处理
-    cleaned_data = data_wrangling(fund_data)
-    
-    # 保存清洗后的数据到HDF文件
-    save_to_hdf(cleaned_data)
-    
-    return cleaned_data
+    if skip_data_preparation:
+        print("跳过数据准备步骤，直接从HDF5文件加载数据")
+        return load_from_hdf_direct()
+    else:
+        print("开始准备数据...")
+        
+        # 忽略警告
+        warnings.filterwarnings('ignore')
+        
+        # 加载基金数据
+        fund_data = load_fund_data(config_module)
+        
+        # 数据清洗和预处理
+        cleaned_data = data_wrangling(fund_data, config_module)
+        
+        # 保存清洗后的数据到HDF文件
+        save_to_hdf(cleaned_data)
+        
+        return cleaned_data
     

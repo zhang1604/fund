@@ -82,8 +82,8 @@ def getklinse(symbol, max_retries=1):
         except Exception as e:
             safe_print(f"Error fetching data for {symbol}: {e}. Retrying ({attempt + 1}/{max_retries})...")
 
-        if attempt < max_retries - 1:
-            time.sleep(1)
+        # if attempt < max_retries - 1:
+        #     time.sleep()
 
     safe_print(f"Failed to fetch data for {symbol} after {max_retries} retries.")
     return pd.DataFrame()
@@ -234,8 +234,8 @@ def main():
                     pbar.update(1)
                     processed_count += 1
 
-                    if processed_count % 50 == 0:
-                        time.sleep(1)
+                    # if processed_count % 50 == 0:
+                        # time.sleep(1)
 
                 except Exception as e:
                     error_count += 1
@@ -259,5 +259,5 @@ def main():
 
     safe_print("=" * 60)
 
-if __name__ == "__main__":
-    main()
+# if __name__ == "__main__":
+#     main()
