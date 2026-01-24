@@ -54,7 +54,7 @@ from program.step2_calculate_factors import calc_factors
 from program.step3_select_fund import select_funds
 from program.step4_simulate_performance import evaluate_strategy_detailed
 from program.utils.wechat_notifier import WeChatNotifier
-# from program.utils.get_fund_in_data import main as get_fund_in_data_main
+from program.utils.get_fund_in_data import main as get_fund_in_data_main
 
 def run_backtest(config_module=None, config_name=None, preloaded_data=None):
     """
@@ -90,7 +90,7 @@ def run_backtest(config_module=None, config_name=None, preloaded_data=None):
             fund_data = preloaded_data
         else:
             # 检查是否存在缓存的市场数据HDF文件
-            # get_fund_in_data_main()
+            get_fund_in_data_main()
             fund_data = prepare_data(current_config)
 
         # ====================================================================================================

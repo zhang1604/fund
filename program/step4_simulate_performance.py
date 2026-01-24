@@ -187,7 +187,7 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     str: 生成的HTML文件路径
     """
     if capital_curve.empty:
-        print("没有数据可以绘制")
+        print("❌ 没有数据可以绘制")
         return ""
     
     try:
@@ -195,7 +195,7 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
         import plotly.offline as pyo
         from plotly.subplots import make_subplots
     except ImportError:
-        print("Plotly未安装，尝试使用matplotlib绘制静态图表")
+        print("❌ Plotly未安装，尝试使用matplotlib绘制静态图表")
         return plot_capital_curve_static(capital_curve, config)
     
     # 准备数据
@@ -464,7 +464,7 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     with open(chart_path, 'w', encoding='utf-8') as f:
         f.write(html_content)
     
-    print(f"资金曲线图已保存至: {chart_path}")
+    print(f"✅ 资金曲线图已保存至: {chart_path}")
     return chart_path
 
 
@@ -538,7 +538,7 @@ def save_backtest_results_to_excel(evaluation_results, config, holdings_df=None)
             # 追加新数据
             combined_df = pd.concat([existing_df, result_df], ignore_index=True)
         except Exception as e:
-            print(f"读取现有Excel文件失败: {e}，将创建新文件")
+            print(f"❌ 读取现有Excel文件失败: {e}，将创建新文件")
             combined_df = result_df
     else:
         # 创建新文件
@@ -547,10 +547,10 @@ def save_backtest_results_to_excel(evaluation_results, config, holdings_df=None)
     # 保存到Excel
     try:
         combined_df.to_excel(excel_path, index=False, engine='openpyxl')
-        print(f"\n回测结果已保存到: {excel_path}")
+        print(f"✅ 回测结果已保存到: {excel_path}")
         return excel_path
     except Exception as e:
-        print(f"保存Excel文件失败: {e}")
+        print(f"❌ 保存Excel文件失败: {e}")
         return None
 
 
@@ -566,7 +566,7 @@ def plot_capital_curve_static(capital_curve, config):
     str: 生成的图片文件路径
     """
     if capital_curve.empty:
-        print("没有数据可以绘制")
+        print("❌ 没有数据可以绘制")
         return ""
     
     # 创建图形
@@ -618,7 +618,7 @@ def plot_capital_curve_static(capital_curve, config):
     plt.savefig(chart_path, dpi=300, bbox_inches='tight')
     plt.close()
     
-    print(f"资金曲线图已保存至: {chart_path}")
+    print(f"✅ 资金曲线图已保存至: {chart_path}")
     return chart_path
 
 
@@ -630,4 +630,4 @@ def plot_capital_curve_static(capital_curve, config):
 
 
 
-
+

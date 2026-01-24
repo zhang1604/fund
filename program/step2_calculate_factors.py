@@ -37,7 +37,7 @@ def load_from_hdf(file_path):
                     
         return data
     except Exception as e:
-        print(f"从HDF文件加载数据失败: {str(e)}")
+        print(f"❌ 从HDF文件加载数据失败: {str(e)}")
         return {}
 
 def pre_filter(df, pre_filter_factors):
@@ -63,7 +63,7 @@ def pre_filter(df, pre_filter_factors):
             df = signal_func(df, factor_param, factor_col_name)
             df[factor_col_name] = df[factor_col_name].fillna(0)
         except Exception as e:
-            print(f"计算前置过滤因子 {factor_name} 时出错: {str(e)}")
+            print(f"❌ 计算前置过滤因子 {factor_name} 时出错: {str(e)}")
     return df
 
 def daily_change(df):
@@ -114,7 +114,7 @@ def factor_calculation(df, screening_factors):
             total_score += normalized_values * weight
             
         except Exception as e:
-            print(f"计算筛选因子 {factor_name} 时出错: {str(e)}")
+            print(f"❌ 计算筛选因子 {factor_name} 时出错: {str(e)}")
     
     df['Total_Score'] = total_score
     return df
@@ -140,7 +140,7 @@ def post_filtering(df, post_filter_factors):
             df[factor_col_name] = df[factor_col_name].fillna(0)
             
         except Exception as e:
-            print(f"计算后置过滤因子 {factor_name} 时出错: {str(e)}")
+            print(f"❌ 计算后置过滤因子 {factor_name} 时出错: {str(e)}")
     return df
 
 def save_to_hdf(data, file_path):
@@ -177,9 +177,9 @@ def save_to_hdf(data, file_path):
                 
                 store.put(symbol, df_optimized, format='table')
         
-        print(f"因子数据已保存到 {file_path}")
+        print(f"✅ 因子数据已保存到 {file_path}")
     except Exception as e:
-        print(f"保存因子数据到HDF文件失败: {str(e)}")
+        print(f"❌ 保存因子数据到HDF文件失败: {str(e)}")
         import traceback
         traceback.print_exc()
 
@@ -195,9 +195,10 @@ def calc_factors(config):
     """
     market_data_file = 'data/cache/market_data.h5'
     fund_data = load_from_hdf(market_data_file)
+
     
     if not fund_data:
-        print("未能加载基金数据，无法进行因子计算")
+        print("❌ 未能加载基金数据，无法进行因子计算")
         return {}
     
     pre_filter_factors = config.factor_config.get('pre_filter_factors', [])
@@ -238,7 +239,7 @@ def calc_factors(config):
             fund_data[symbol] = df
             
         except Exception as e:
-            print(f"处理基金 {symbol} 的因子计算时出错: {str(e)}")
+            print(f"❌ 处理基金 {symbol} 的因子计算时出错: {str(e)}")
             import traceback
             traceback.print_exc()
     

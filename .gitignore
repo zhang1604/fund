@@ -1,34 +1,15 @@
-__pycache__/backtest.cpython-311.pyc
-__pycache__/comprehensive_optimizer.cpython-311.pyc
-__pycache__/config.cpython-311.pyc
-__pycache__/factor_analysis.cpython-311.pyc
-__pycache__/factors_search.cpython-311.pyc
-__pycache__/generate_cache.cpython-311.pyc
-__pycache__/max_drawdown.cpython-311.pyc
-__pycache__/param_search.cpython-311.pyc
-__pycache__/param_turn.cpython-311.pyc
-__pycache__/plot_with_drawdown.cpython-311.pyc
-__pycache__/wechat_notifier.cpython-311.pyc
-.idea/.gitignore
-.idea/基金轮动.iml
-.idea/misc.xml
-.idea/modules.xml
-.idea/inspectionProfiles/profiles_settings.xml
-factors/__pycache__/Cci_EMA.cpython-311.pyc
-factors/__pycache__/Cci.cpython-311.pyc
-factors/__pycache__/ILLIQ.cpython-311.pyc
-factors/__pycache__/PctChange.cpython-311.pyc
-factors/__pycache__/SVWapBias.cpython-311.pyc
-factors/__pycache__/UpTimeRatio.cpython-311.pyc
-factors/__pycache__/Volume_Ratio.cpython-311.pyc
-factors/__pycache__/VolumeStdRatio.cpython-311.pyc
-program/__pycache__/step1_prepare_data.cpython-311.pyc
-program/__pycache__/step2_calculate_factors.cpython-311.pyc
-program/__pycache__/step3_select_fund.cpython-311.pyc
-program/__pycache__/step4_simulate_performance.cpython-311.pyc
-
 # 忽略data目录及其所有内容
 data/
 /data/
 data/**
+
+# 忽略__pycache__目录及其所有内容
+__pycache__/
+**/__pycache__/
+**/**/__pycache__/
+
+
+# 忽略IDE和工具目录
+.trae/
+.idea/
 

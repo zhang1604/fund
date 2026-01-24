@@ -112,6 +112,14 @@ if __name__ == '__main__':
         # 评估策略表现
         evaluation_results = evaluate_strategy_detailed(performance_results['capital_curve'], holdings_df, config, benchmark_data1, benchmark_data2)
         
+         # 输出每月收益率
+        monthly_returns = evaluation_results['monthly_returns']
+        print("\n分月收益率================")
+        for _, row in monthly_returns.tail(10).iterrows():  # 显示最近10个月
+            print(f"{row['date']}          {row['monthly_return']*100:.2f}%")
+            
+        print(f"\n资金曲线图已保存至: {evaluation_results['chart_path']}")
+
         # 输出评估结果
         eval_result = evaluation_results['evaluation']
         print("\n策略评价================")
@@ -131,30 +139,21 @@ if __name__ == '__main__':
         print(f"单周期最大亏损                     {eval_result['max_loss']:.2f}%")
         print(f"收益率标准差                      {eval_result['std_dev']:.2f}%")
         
-        # 输出每月收益率
-        monthly_returns = evaluation_results['monthly_returns']
-        print("\n分月收益率================")
-        for _, row in monthly_returns.tail(10).iterrows():  # 显示最近10个月
-            print(f"{row['date']}          {row['monthly_return']*100:.2f}%")
-            
-        print(f"\n资金曲线图已保存至: {evaluation_results['chart_path']}")
-        
         # ====================================================================================================
         # 4.5. 保存回测结果到Excel
         # ====================================================================================================
-        print("\n开始保存回测结果到Excel...")
+        print("\n 🌀 开始保存回测结果到Excel...")
         excel_path = save_backtest_results_to_excel(evaluation_results, config, holdings_df)
         
         # ====================================================================================================        # 5. 发送企业微信通知
         # ====================================================================================================
-        print("\n开始发送企业微信通知...")
+        print("\n 🌀 开始发送企业微信通知...")
         # 传递 capital_curve 和 last_rebalance_date 给 send_backtest_notification 方法
         last_rebalance_date = selection_results.get('last_rebalance_date', None)
         notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
-        print("企业微信通知发送完成")
         
 
     else:
         print("\n策略评价================")
-        print("未能获取资金曲线数据，无法进行策略评价")
-        print("请检查数据准备和因子计算步骤是否正常完成")
+        print("❌ 未能获取资金曲线数据，无法进行策略评价")
+        print("❌ 请检查数据准备和因子计算步骤是否正常完成")

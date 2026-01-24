@@ -17,7 +17,7 @@ try:
     WECHAT_NOTIFIER_AVAILABLE = True
 except ImportError:
     WECHAT_NOTIFIER_AVAILABLE = False
-    print("警告: 未找到 wechat_notifier 模块，将不发送企业微信通知")
+    print("❌ 警告: 未找到 wechat_notifier 模块，将不发送企业微信通知")
 
 def load_benchmark_data():
     """
@@ -42,12 +42,12 @@ def load_benchmark_data():
             benchmark_data1 = benchmark_data1[(benchmark_data1['date'] >= start_date_dt) & (benchmark_data1['date'] <= end_date_dt)]
             # 重置索引
             benchmark_data1 = benchmark_data1.reset_index(drop=True)
-            print("基准数据1（沪深300ETF）加载成功")
+            print("✅ 基准数据1（沪深300ETF）加载成功")
         except Exception as e:
-            print(f"加载基准数据1时出错: {str(e)}")
+            print(f"❌ 加载基准数据1时出错: {str(e)}")
             benchmark_data1 = None
     else:
-        print("未找到基准数据1文件，将不绘制基准曲线1")
+        print("❌ 未找到基准数据1文件，将不绘制基准曲线1")
     
     # 尝试加载创业板ETF作为基准数据2
     benchmark_file2 = os.path.join(fund_path, '159952.csv')
@@ -61,12 +61,12 @@ def load_benchmark_data():
             benchmark_data2 = benchmark_data2[(benchmark_data2['date'] >= start_date_dt) & (benchmark_data2['date'] <= end_date_dt)]
             # 重置索引
             benchmark_data2 = benchmark_data2.reset_index(drop=True)
-            print("基准数据2（创业板ETF）加载成功")
+            print("✅ 基准数据2（创业板ETF）加载成功")
         except Exception as e:
-            print(f"加载基准数据2时出错: {str(e)}")
+            print(f"❌ 加载基准数据2时出错: {str(e)}")
             benchmark_data2 = None
     else:
-        print("未找到基准数据2文件，将不绘制基准曲线2")
+        print("❌ 未找到基准数据2文件，将不绘制基准曲线2")
     
     return benchmark_data1, benchmark_data2
 
@@ -81,7 +81,7 @@ def load_from_hdf(file_path):
     dict: 包含基金数据的字典    """
     try:
         data = {}
-        print(f"正在打开HDF文件: {file_path}")
+        print(f"🌀 正在打开HDF文件: {file_path}")
         with pd.HDFStore(file_path, mode='r') as store:
             # 获取所有键（基金代码）
             keys = store.keys()
@@ -96,13 +96,13 @@ def load_from_hdf(file_path):
                     data[symbol] = store.get(key)
                     
                 except Exception as e:
-                    print(f"  警告: 加载基金 {symbol} 失败: {str(e)}")
+                    print(f"❌ 加载基金 {symbol} 失败: {str(e)}")
                     continue
                     
-        print(f"成功从{file_path} 加载{len(data)} 只基金的数据")
+        print(f"✅ 成功从{file_path} 加载{len(data)} 只基金的数据")
         return data
     except Exception as e:
-        print(f"从HDF文件加载数据失败: {str(e)}")
+        print(f"❌ 从HDF文件加载数据失败: {str(e)}")
         import traceback
         traceback.print_exc()
         return {}
@@ -123,7 +123,7 @@ def delete_pre_filter(fund_data, pre_filter_factors):
     # print(f"前置过滤因子配置: {pre_filter_factors}")
     
     if not pre_filter_factors:
-        print("没有前置过滤因子，跳过前置过滤")
+        print("❌ 没有前置过滤因子，跳过前置过滤")
         return fund_data
     
     # 为排名和百分位过滤预先计算所有基金的最新因子值、排名和百分位数
@@ -274,7 +274,7 @@ def delete_pre_filter(fund_data, pre_filter_factors):
                             removed_count += 1
                             # print(f"  剔除基金 {symbol}: 满足条件 {factor_col_name} {filter_rule}")
             else:
-                print(f"  警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
+                print(f"❌ 警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
 
         # 如果满足所有前置条件，则保留该基金
         if is_valid:
@@ -295,7 +295,7 @@ def aggregate_factors(fund_data, screening_factors):
     # print(f"开始聚合因子，筛选因子数量 {len(screening_factors)}")
     
     if not screening_factors:
-        print("没有筛选因子，使用默认排序")
+        print("❌ 没有筛选因子，使用默认排序")
         # 如果没有筛选因子，则按基金代码排序
         score_data = []
         for symbol, df in fund_data.items():
@@ -378,7 +378,7 @@ def aggregate_factors(fund_data, screening_factors):
                         total_score += normalized_score * factor_weight
                         valid_factor_count += 1
                 else:
-                    print(f"  警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子")
+                    print(f"❌ 警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子")
             
             # 如果有有效因子，则添加到结果中
             if valid_factor_count > 0:
@@ -416,7 +416,7 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
         return score_df
     
     if not post_filter_factors:
-        print("没有后置过滤因子，跳过后置过滤")
+        print("❌ 没有后置过滤因子，跳过后置过滤")
         return score_df
     
     filtered_symbols = []
@@ -591,15 +591,15 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     fund_data = load_from_hdf(fund_data_file)
     
     if not fund_data:
-        print("未能加载基金数据，无法进行回测")
+        print("❌ 未能加载基金数据，无法进行回测")
         return pd.DataFrame()
     
-    print(f"成功加载 {len(fund_data)} 只基金的数据")
+    print(f"✅ 成功加载 {len(fund_data)} 只基金的数据")
     
     # 获取调仓周期
     rebalance_days = config.holding_period
     
-    print(f"调仓周期: {rebalance_days} ")
+    print(f"🧮 调仓周期: {rebalance_days} ")
     
     # 获取所有交易日
     all_dates = set()
@@ -609,7 +609,7 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     
     # 按日期排序
     sorted_dates = sorted(list(all_dates))
-    print(f"总交易天数 {len(sorted_dates)}")
+    print(f"🧮 总交易天数 {len(sorted_dates)}")
     
     # 初始化结果列表
     capital_curve = []
@@ -633,8 +633,8 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     max_holding = config.max_holding_count if hasattr(config, 'max_holding_count') else 10
     reallocate_funds = config.reallocate_funds if hasattr(config, 'reallocate_funds') else True
     
-    print(f"配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")
-    print(f"资金重新分配开启 {reallocate_funds}")
+    print(f"🧮 配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")
+    print(f"⚙️ 资金重新分配开启 {reallocate_funds}")
     
     # 循环处理每个交易日
     for date in tqdm(sorted_dates, desc="回测进度"):
@@ -776,7 +776,7 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                         portfolio_return = sum(daily_returns)
                         # print(f"{date}: 调仓日但持仓未变化，按普通日计算收益率 {portfolio_return:.6f}")
                     else:
-                        print(f"{date}: 调仓日但持仓未变化，无法计算收益率，默认收益率为0")
+                        print(f"{date}:⚠️ 调仓日但持仓未变化，无法计算收益率，默认收益率为0")
                 else:
                     # 调仓日且持仓变化：分别计算旧持仓和新持仓的收益
                     old_portfolio_return = 0
@@ -850,7 +850,7 @@ def calculate_capital_growth(config, offset=0, notifier=None):
             })
         else:
             # 如果没有持仓且不是调仓日，跳过记录
-            print(f"{date}: 非调仓日且没有持仓，跳过记录")
+            print(f"{date}:⚠️ 非调仓日且没有持仓，跳过记录")
         
         # 递增当前持仓天数（在记录后递增，确保调仓日记录为0）
         current_period_days += 1
@@ -861,10 +861,10 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     if not capital_df.empty:
         # 计算累计收益率
         capital_df['cumulative_return'] = (capital_df['capital'] / config.initial_usdt - 1) * 100
-        print(f"\n回测完成，最终资金 {current_capital:.2f}")
+        print(f"\n✅ 回测完成，最终资金 {current_capital:.2f}")
         print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
     else:
-        print("回测完成，但没有生成资金曲线数据")
+        print("❌ 回测完成，但没有生成资金曲线数据")
     
     
     return capital_df, last_rebalance_info
@@ -878,7 +878,7 @@ def save_results(capital_df, output_path='data/回测结果'):
     output_path (str): 输出路径
     """
     if capital_df.empty:
-        print("没有数据可保存")
+        print("❌ 没有数据可保存")
         return
     
     # 创建输出目录
@@ -890,7 +890,7 @@ def save_results(capital_df, output_path='data/回测结果'):
     
     # 保存CSV文件
     capital_df.to_csv(filepath, index=False, encoding='utf-8-sig')
-    print(f"资金曲线已保存到: {filepath}")
+    print(f"✅ 资金曲线已保存到: {filepath}")
     
     return filepath
 
@@ -906,7 +906,7 @@ def select_funds(config, offset_list=None, notifier=None):
     Returns:
     dict: 包含资金增长率、持仓信息和基准数据的字典
     """
-    print("开始基金轮动策略回测...")
+    print("🌀 开始基金轮动策略回测...")
     
     # 加载基准数据
     benchmark_data1, benchmark_data2 = load_benchmark_data()
@@ -920,13 +920,13 @@ def select_funds(config, offset_list=None, notifier=None):
         
         # 从config中读取offset_list配置
         offset_list = getattr(config, 'offset_list', [0])
-        print(f"Offset配置: {offset_list}")
+        print(f"⚙️ Offset配置: {offset_list}")
         
         # 从config中读取reallocate_funds配置
         # reallocate_funds=True: 启用资金重新分配（剔除基金后资金平均分配到剩余基金）
         # reallocate_funds=False: 不启用资金重新分配（按原计划分配）
         reallocate_funds = config.reallocate_funds if hasattr(config, 'reallocate_funds') else True
-        print(f"资金重新分配模式: {'启用（满仓）' if reallocate_funds else '禁用（部分仓位）'}")
+        print(f"⚙️资金重新分配模式: {'启用（满仓）' if reallocate_funds else '禁用（部分仓位）'}")
         
         # 初始化last_rebalance_info
         last_rebalance_info = None
@@ -949,7 +949,7 @@ def select_funds(config, offset_list=None, notifier=None):
                 # 更新last_rebalance_info为最后一个offset的调仓信息
                 last_rebalance_info = offset_last_rebalance
                 
-                print(f"Offset {offset} 完成")
+                print(f"✅ Offset {offset} 完成")
             
             # 合并所有offset的结果
             capital_df = pd.concat(capital_df_list, ignore_index=True)
@@ -960,7 +960,7 @@ def select_funds(config, offset_list=None, notifier=None):
             
             # 打印结果摘要
             print("\n" + "=" * 80)
-            print("回测结果摘要")
+            print("📊  回测结果摘要")
             print("=" * 80)
             print(f"初始资金: {config.initial_usdt:.2f}")
             print(f"最终资金 {capital_df['capital'].iloc[-1]:.2f}")

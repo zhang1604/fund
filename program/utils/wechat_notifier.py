@@ -34,13 +34,13 @@ class WeChatNotifier:
             result = response.json()
             
             if result.get('errcode') == 0:
-                print("企业微信消息发送成功")
+                print("✅ 企业微信消息发送成功")
                 return True
             else:
-                print(f"企业微信消息发送失败: {result.get('errmsg')}")
+                print(f"❌ 企业微信消息发送失败: {result.get('errmsg')}")
                 return False
         except Exception as e:
-            print(f"发送企业微信消息时出错: {str(e)}")
+            print(f"❌ 发送企业微信消息时出错: {str(e)}")
             return False
     
     def send_markdown_message(self, content):
@@ -70,13 +70,13 @@ class WeChatNotifier:
             result = response.json()
             
             if result.get('errcode') == 0:
-                print("企业微信消息发送成功")
+                print("✅ 企业微信消息发送成功")
                 return True
             else:
-                print(f"企业微信消息发送失败: {result.get('errmsg')}")
+                print(f"❌ 企业微信消息发送失败: {result.get('errmsg')}")
                 return False
         except Exception as e:
-            print(f"发送企业微信消息时出错: {str(e)}")
+            print(f"❌ 发送企业微信消息时出错: {str(e)}")
             return False
     
     def send_backtest_notification(self, evaluation_results, holdings_df=None, config=None, capital_curve=None, last_rebalance_date=None):

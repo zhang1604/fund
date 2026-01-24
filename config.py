@@ -211,10 +211,10 @@ backtest_time_config = {
 
 data_config = {
     # 'fund_path': r"E:\fund\fund-in-candle-csv-（含货币）",  # 基金数据路径
-    'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_dataz中获取数据路径
+    'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_data中获取数据路径
     # 'fund_path': f'data/fund-in-candle-csv',  # 基金数据路径
 
-    'start_date': '2021-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
+    'start_date': '2020-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
 
     # 'fund_type': ['股票型', '债券型', '货币型'],  # 基金类型筛选（支持单个字符串或列表）.step1中加载数据时过滤
     'fund_type': ['股票型'],  # 基金类型筛选（支持单个字符串或列表，如：'股票型' 或 ['股票型', '债券型']）
@@ -222,7 +222,8 @@ data_config = {
     # 'black_list': ['债', '货币', '短融'],  # 基金交易拉黑名单
     'black_list': [],  # 基金交易拉黑名单，step1中data_wrangling中过滤
 
-    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
+    # 注意计算数量，不然会倒置清洗数据后，没有基金数据
+    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤，
 }
 
 # ====================================================================================================
