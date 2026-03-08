@@ -5,6 +5,7 @@
 import warnings
 import os
 from datetime import datetime
+import webbrowser
 
 import pandas as pd
 import openpyxl
@@ -145,12 +146,28 @@ if __name__ == '__main__':
         print("\n 🌀 开始保存回测结果到Excel...")
         excel_path = save_backtest_results_to_excel(evaluation_results, config, holdings_df)
         
+        # ====================================================================================================
+        # 4.6. 自动打开HTML文件
+        # ====================================================================================================
+        print("\n 🌐 自动打开HTML文件...")
+        html_path = evaluation_results.get('chart_path', None)
+        if html_path and os.path.exists(html_path):
+            try:
+                # 转换为绝对路径
+                abs_html_path = os.path.abspath(html_path)
+                print(f"正在打开: {abs_html_path}")
+                webbrowser.open(f'file:///{abs_html_path}')
+            except Exception as e:
+                print(f"⚠️ 打开HTML文件失败: {e}")
+        else:
+            print("⚠️ 未找到HTML文件路径")
+        
         # ====================================================================================================        # 5. 发送企业微信通知
         # ====================================================================================================
         print("\n 🌀 开始发送企业微信通知...")
         # 传递 capital_curve 和 last_rebalance_date 给 send_backtest_notification 方法
-        last_rebalance_date = selection_results.get('last_rebalance_date', None)
-        notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
+        # last_rebalance_date = selection_results.get('last_rebalance_date', None)
+        # notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
         
 
     else:

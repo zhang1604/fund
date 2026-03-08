@@ -2,6 +2,10 @@
 """
 因子分析模块
 功能：因子提取、有效性检验、相关性分析、因子权重确定、标准化分析报告
+指标名称	英文缩写	            核心含义	         衡量维度	优秀标准 (经验法则)
+IC均值	    IC Mean	           因子预测收益的平均强度	能力强度	 绝对值 > 0.05
+ICIR	   ICIR	              平均预测能力除以波动率	稳定性	     > 0.5
+IC正占比	IC Positive Ratio  预测方向正确的频率	   方向一致性	  > 60% (越高越好)
 """
 
 import os
@@ -86,7 +90,7 @@ class FactorAnalyzer:
             return {}
     
     def apply_pre_filter(self, data: Dict = None) -> Dict:
-        """
+        """ 
         应用前置过滤条件
         
         Parameters:
@@ -926,6 +930,18 @@ class FactorAnalyzer:
         
         comparison_df = pd.DataFrame(factor_comparison)
         
+        # 按ICIR、多空收益、IC均值、IC正占比倒序排序
+        comparison_df = comparison_df.sort_values(
+            by=['ICIR', '多空收益', 'IC均值', 'IC正占比'],
+            ascending=False
+        ).reset_index(drop=True)
+        
+        # 保存因子对比CSV文件
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        csv_path = self.output_dir / f'因子对比排序_{timestamp}.csv'
+        comparison_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
+        print(f"因子对比排序CSV文件已保存: {csv_path}")
+        
         # 生成HTML报告
         html_content = f"""
 <!DOCTYPE html>
@@ -1093,6 +1109,7 @@ class FactorAnalyzer:
             f.write(html_content)
         
         print(f"\n多因子综合分析报告已保存: {report_path}")
+        print(f"因子对比排序CSV文件已保存: {csv_path}")
         return str(report_path)
 
 
@@ -1135,10 +1152,10 @@ def run_factor_analysis(use_pre_filter: bool = True):
         # ('Amv', 20),
         # ('AtrCloseRatio', 30),
         # ('BOP', 20),
-        # ('BearishComposite', 20),
-        # ('BearishCompositeSingle', 20),
+        ('BearishComposite', 20),
+        ('BearishCompositeSingle', 20),
         # ('Bias', 20),
-        ('bias_signal', 20),
+        # ('bias_signal', 20),
 
         # ('BiasSma', 20),
         # ('Boll', 20),
@@ -1194,7 +1211,6 @@ def run_factor_analysis(use_pre_filter: bool = True):
         # ('Rejection_Max', 20),
         # ('ResidualVolatility', 20),
         # ('Rsi', 14),
-        # ('Rsrs_std', 20),
         # ('SVWapBias', 20),
         # ('TMV', 20),
         # ('TrendConfirm', 20),

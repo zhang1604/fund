@@ -8,6 +8,10 @@ __pycache__/
 **/__pycache__/
 **/**/__pycache__/
 
+# 忽略factors目录下的__pycache__
+factors/__pycache__/
+**/factors/__pycache__/
+
 
 # 忽略IDE和工具目录
 .trae/

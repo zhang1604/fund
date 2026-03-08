@@ -17,8 +17,8 @@
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    # ('Vr', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
-    ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
+    ('ER', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
+    # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
     # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
 ]
 
@@ -31,7 +31,7 @@ screening_factors = [
     # 所有因子，自动生成
     # ('9_SharpeMomentum', False, 20, 0.5),
     # ('ADX', False, 14, 0.5),
-    # ('AO', False, 20, 0.5),
+    # ('AO', False, 20, 1),
     # ('ATR', False, 20, 0.5),
     # ('AdxMinus', False, 14, 0.5),
     # ('AdxPlus', False, 14, 0.5),
@@ -43,7 +43,7 @@ screening_factors = [
     # ('AtrCloseRatio', False, 30, 0.5),
     # ('BOP', False, 20, 0.5),
     # ('BearishComposite', False, 20, 0.5),
-    # ('BearishCompositeSingle', False, 20, 0.5),
+    ('BearishCompositeSingle', False, 34, 1),
     # ('Bias', False, 20, 0.5),
     # ('BiasSma', False, 20, 0.5),
     # ('Boll', False, 20, 0.5),
@@ -94,7 +94,6 @@ screening_factors = [
     # ('PctChangeMax', False, 30, 0.5),
     # ('PctMax', False, 30, 0.5),
 
-    # # ('PriceMean', False, 20, 0.5),
 
     # ('PSY', False, 12, 0.5),
     # ('QuoteVolumeMean', False, 20, 0.5),
@@ -103,15 +102,10 @@ screening_factors = [
     # ('QuoteVolumeVar', False, 20, 0.5),
     # ('Rejection_Max', False, 20, 0.5),
     # ('ResidualVolatility', True, 20, 0.5),
-    ('Rsi', False, 14, 1)
+    # ('Rsi', False, 14, 1),
 
-    # # ('Rsrs', False, (20, 60), 0.5),  # 需要2个参数，作为元组传入
 
-    # ('Rsrs_std', False, 20, 0.5),
     # ('SVWapBias', False, 20, 1),
-
-    # # ('Spread', False, 20, 0.5),
-    # # ('Srsr', False, 20, 0.5),
 
     # ('TMV', False, 20, 0.5),
     # ('TrendConfirm', False, 20, 0.5),
@@ -124,14 +118,12 @@ screening_factors = [
     # ('VAB_Peak', False, 20, 0.5),
     # ('VP_Momentum_Ratio', False, (20, 20, 20), 0.5),  # 需要3个参数，作为元组传入
 
-    # # ('VWapBias', False, 600, 0.5),
 
     # ('VWapBias_Optimized', False, 20, 0.5),
     # ('Vatsm', False, 20, 0.5),
     # ('VegasTunnelBias', False, 20, 0.5),
     # ('Vlt', False, 20, 0.5),
 
-    # # ('Volatility', True, 20, 0.5),
 
     # ('Volume', False, 20, 0.5),
     # ('VolumeMeanD', False, 20, 0.5),
@@ -168,7 +160,7 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    ('ATR', 18, 'pct:>50', False),  # 保留收盘价排名前50%的数据
+    ('MAAMT', 28, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ILLIQ', 20, 'rank:<=8', True),  # 保留收盘价排名前50%的数据
     # ('VolumeUpTimeRatio', 20, 'rank:<=10', False),  # 保留收盘价排名前50%的数据
@@ -190,7 +182,7 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 8,  # 持仓周期（天数）
+    'holding_period': 10,  # 持仓周期（天数）
 'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
@@ -202,7 +194,7 @@ holding_config = {
 
 backtest_time_config = {
     'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
-    'end_date': '2095-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
+    'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
 
 # ====================================================================================================

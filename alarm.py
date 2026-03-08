@@ -25,7 +25,8 @@ os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 CONFIG_FILES = [
     # 'config',  # 默认配置文件
     'strategy.config_ADX_RSI_ATR',
-    'strategy.config_Vr_CciBiasRatioStd_Ema7Slope',
+    # 'strategy.config_Vr_CciBiasRatioStd_Ema7Slope',
+    'strategy.ER_BearishCompositeSingle_MAAMT',
 ]
 
 # 获取所有配置文件

@@ -421,7 +421,7 @@ if __name__ == '__main__':
     # ====================================================================================================
     
     # 设置输出目录路径
-    OUTPUT_DIR = r'data\参数搜索结果\test_post_filter'
+    OUTPUT_DIR = r'data\参数搜索结果\test_post_filter_B'
     
     # ====================================================================================================
     # 优化开关配置
@@ -444,18 +444,20 @@ if __name__ == '__main__':
             # 'AO', 'ATR',
             #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
             # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
-            # 'BearishCompositeSingle', 
-            'Bias', 
+            # # 'BearishCompositeSingle', 
+            # 'Bias', 
             # 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
             # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
             # 'CciBiasRatio',
             #  'CciBiasRatioStd', 
             #  'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
             # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
-            # 'ER', 
-            'Ema7Slope',
+            # # 'ER', 
+            # 'Ema7Slope',
             #  'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
-            # 'KdjJ', 'MAAMT', 'MA_Alignment', 
+            # 'KdjJ', 
+            'MAAMT', 
+            # 'MA_Alignment', 
             # 'MACDDif', 
             # 'MaSlope',
             # 'MarketVolumeGrowth', 'MaxDrawdown', 
@@ -466,9 +468,9 @@ if __name__ == '__main__':
             # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
             # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
             #  'SVWapBias',
-             'TMV',
+            #  'TMV',
             #  'TrendConfirm',
-            'Trend_score', 
+            # 'Trend_score', 
             # 'Trend_score2', 
             # 'TurnoverRate',
             #  'UpRatio', 'UpTimeRatio', 
@@ -483,9 +485,9 @@ if __name__ == '__main__':
             #  'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
             # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
         ]
-        filter_param_values = range(5, 71, 5)  # 参数范围：20, 21, 22
-        filter_rules = ['rank:<5']  # 过滤规则：保留百分位数大于60%的数据
-        filter_keep_conditions = [False]  # 保留满足条件的数据，前置后置过滤专用
+        filter_param_values = range(25, 31, 1)  # 参数范围：20, 21, 22
+        filter_rules = ['pct:<20']  # 过滤规则：保留百分位数大于60%的数据
+        filter_keep_conditions = [True]  # 保留满足条件的数据，前置后置过滤专用
         # filter_factor_types = ['pre_filter']  # 过滤因子类型：前置过滤或后置过滤
         filter_factor_types = ['post_filter']  # 过滤因子类型：前置过滤或后置过滤
     else:
@@ -503,15 +505,16 @@ if __name__ == '__main__':
     if not ENABLE_FILTER_OPTIMIZATION:
         # 开启筛选因子优化时，定义要优化的筛选因子列表和参数范围
         screening_factor_names = [
-            # 'bias_signal'
+            # 'bias_signal',
             # '9_SharpeMomentum',
-            # 'ADX', 'AO', 'ATR','Rsi'
+            # 'ADX', 'AO', 'ATR','Rsi'  # 
             #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
             # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
-            # 'BearishCompositeSingle', 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            'BearishCompositeSingle', 
+            # 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
             # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
             # 'CciBiasRatio', 
-            'CciBiasRatioStd', 
+            # 'CciBiasRatioStd', 
             # 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
             # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
             # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku',
@@ -523,7 +526,7 @@ if __name__ == '__main__':
             # 'PctChangeABSMax', 'PctChangeMax',
             #  'PctMax', 'PSY', 'QuoteVolumeMean',
             # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
-            # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
+            # 'ResidualVolatility', 'Rsi',
             #  'SVWapBias',
             #  'TMV', 'TrendConfirm',
             # 'Trend_score', 'Trend_score2',
@@ -535,8 +538,8 @@ if __name__ == '__main__':
             # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
             # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
         ]
-        screening_param_values = range(10, 91, 81)  # 参数范围：20, 21, 22
-        screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
+        screening_param_values = range(20, 40, 1)  # 参数范围：20, 21, 22
+        screening_ascending = [False]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
     else:
         # 关闭筛选因子优化时，从config.py读取配置
         screening_factor_names = [factor[0] for factor in config.screening_factors]
@@ -546,6 +549,9 @@ if __name__ == '__main__':
     # ====================================================================================================
     # 执行优化（根据开关选择）
     # ====================================================================================================
+    
+    # 用于汇总所有因子结果
+    all_results = []
     
     if ENABLE_FILTER_OPTIMIZATION:
         # ====================================================================================================
@@ -585,6 +591,13 @@ if __name__ == '__main__':
                         print(f"\n过滤因子 {factor_name} (factor_type={factor_type}, keep_condition={keep_condition}) 优化完成！")
                         print(f"结果文件: {csv_path}")
                         print(f"图表文件: {image_path}")
+                        
+                        # 收集结果用于汇总
+                        results_df_with_filter = results_df.copy()
+                        results_df_with_filter['filter_rule'] = filter_rule
+                        results_df_with_filter['keep_condition'] = keep_condition
+                        results_df_with_filter['factor_type'] = factor_type
+                        all_results.append(results_df_with_filter)
     else:
         # ====================================================================================================
         # 执行筛选因子优化（区域2）
@@ -619,10 +632,45 @@ if __name__ == '__main__':
                 print(f"\n筛选因子 {factor_name} (ascending={ascending}) 优化完成！")
                 print(f"结果文件: {csv_path}")
                 print(f"图表文件: {image_path}")
+                
+                # 收集结果用于汇总
+                results_df_with_filter = results_df.copy()
+                results_df_with_filter['filter_rule'] = 'N/A'
+                results_df_with_filter['keep_condition'] = 'N/A'
+                results_df_with_filter['factor_type'] = 'screening'
+                all_results.append(results_df_with_filter)
     
-    print("\n" + "="*80)
-    print("所有因子优化完成！")
-    print("="*80)
+    # ====================================================================================================
+    # 生成汇总CSV文件
+    # ====================================================================================================
+    
+    if all_results:
+        # 合并所有因子的结果
+        summary_df = pd.concat(all_results, ignore_index=True)
+        
+        # 按cumulative_net_value倒序排序
+        summary_df = summary_df.sort_values('cumulative_net_value', ascending=False).reset_index(drop=True)
+        
+        # 保存汇总CSV文件
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        summary_csv_path = os.path.join(OUTPUT_DIR, f'所有因子汇总_{timestamp}.csv')
+        summary_df.to_csv(summary_csv_path, index=False, encoding='utf-8-sig')
+        
+        print("\n" + "="*80)
+        print("所有因子优化完成！")
+        print("="*80)
+        print(f"\n汇总CSV文件已保存: {summary_csv_path}")
+        print(f"共汇总 {len(summary_df)} 条结果")
+        print(f"按cumulative_net_value倒序排序")
+        
+        # 显示前10名
+        print("\n前10名结果:")
+        print(summary_df.head(10).to_string(index=False))
+    else:
+        print("\n" + "="*80)
+        print("所有因子优化完成！")
+        print("="*80)
+        print("\n警告: 没有结果数据，无法生成汇总CSV文件")
 
 
 
