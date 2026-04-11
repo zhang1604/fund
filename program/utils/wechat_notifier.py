@@ -1,5 +1,7 @@
+import os
 import requests
 import json
+import pandas as pd
 from datetime import datetime
 
 
@@ -239,28 +241,39 @@ class WeChatNotifier:
 
 ### 🏆 策略表现排名
 
-| 排名 | 配置名称 | 累积净值 | 年化收益 | 最大回撤 | 年化收益/回撤比 | 夏普比率 |
+| 排名 | 配置 | 累积净值 | 年化收益 | 最大回撤 | 年化/回撤比 | 夏普比率 | 距调仓 |
+|------|------|----------|----------|----------|-------------|----------|--------|
 """
             
             # 筛选成功的结果并按年化收益排序
             successful_results = [r for r in all_results if r.get('success', False) and r.get('evaluation')]
-            
+
             # 按年化收益降序排序
             successful_results.sort(key=lambda x: x['evaluation'].get('annual_return', 0), reverse=True)
-            
+
             # 添加排名信息
             for i, result in enumerate(successful_results, 1):
                 eval_result = result['evaluation']
                 config_name = result['config_name']
-                
+
                 # 计算年化收益/回撤比
                 annual_return = eval_result.get('annual_return', 0)
                 max_drawdown = eval_result.get('max_drawdown', 0)
                 profit_drawdown_ratio = annual_return / abs(max_drawdown) if max_drawdown != 0 else 0
-                
+
+                # 计算距离调仓天数
+                last_rebalance_date = result.get('last_rebalance_date')
+                holding_period = result.get('holding_period')
+                days_until_rebalance = '--'
+                if last_rebalance_date and holding_period:
+                    if isinstance(last_rebalance_date, str):
+                        last_rebalance_date = datetime.strptime(last_rebalance_date, '%Y-%m-%d')
+                    days_since_rebalance = (datetime.now() - last_rebalance_date).days
+                    days_until_rebalance = max(0, holding_period - days_since_rebalance)
+
                 # 只保留config_name的最后5个字符
                 short_config_name = config_name[-5:] if len(config_name) >= 5 else config_name
-                content += f"| {i} | {short_config_name} | {eval_result.get('cumulative_net_value', 0):.2f} | {annual_return:.2f}% | {max_drawdown:.2f}% | {profit_drawdown_ratio:.2f} | {eval_result.get('sharpe_ratio', 0):.2f} |\n"
+                content += f"| {i} | {short_config_name} | {eval_result.get('cumulative_net_value', 0):.2f} | {annual_return:.2f}% | {max_drawdown:.2f}% | {profit_drawdown_ratio:.2f} | {eval_result.get('sharpe_ratio', 0):.2f} | {days_until_rebalance} |\n"
             
             # 添加失败配置信息
             failed_results = [r for r in all_results if not r.get('success', False)]
@@ -276,4 +289,162 @@ class WeChatNotifier:
             
         except Exception as e:
             print(f"构建多配置汇总通知消息时出错: {str(e)}")
+            return False
+
+    def send_alarm_notification(self, selection_results, config, capital_growth=None, holdings_df=None):
+        """
+        发送 Alarm 通知（实盘持仓和调仓建议）
+
+        Parameters:
+        selection_results (dict): 选基结果
+        config (module): 配置信息
+        capital_growth (pd.DataFrame): 资金曲线数据
+        holdings_df (pd.DataFrame): 持仓数据
+
+        Returns:
+        bool: 是否发送成功
+        """
+        try:
+            backtest_name = getattr(config, 'backtest_name', '基金轮动策略')
+            holding_period = getattr(config, 'holding_period', 10)
+            max_holding_count = getattr(config, 'max_holding_count', 5)
+
+            fund_data = {}
+            fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+            fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+            if os.path.exists(fund_data_file):
+                try:
+                    with pd.HDFStore(fund_data_file, mode='r') as store:
+                        for key in store.keys():
+                            fund_code = key.strip('/')
+                            fund_data[fund_code] = store[key]
+                except Exception as e:
+                    print(f"读取基金数据文件失败: {str(e)}")
+
+            content = f"""## {backtest_name} - 实盘信号通知
+
+**通知时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+
+---
+"""
+
+            if holdings_df is not None and not holdings_df.empty:
+                latest_date = holdings_df['date'].max()
+                latest_holdings = holdings_df[holdings_df['date'] == latest_date]
+                latest_holdings = latest_holdings[latest_holdings['fund_code'] != '']
+
+                if not latest_holdings.empty:
+                    content += f"""### 🏦 当前持仓
+
+**持仓日期**: {pd.Timestamp(latest_date).strftime('%Y-%m-%d') if hasattr(latest_date, 'strftime') else str(latest_date)}
+
+| 基金代码 | 基金名称 | 收盘价 | 涨跌幅 | 仓位 |
+|----------|----------|--------|--------|------|
+"""
+
+                    for _, row in latest_holdings.iterrows():
+                        fund_code = row['fund_code']
+                        fund_name = row.get('fund_name', fund_code)
+                        weight = row.get('weight', 1.0 / len(latest_holdings))
+
+                        close_price = '-'
+                        daily_change = '-'
+                        if fund_code in fund_data:
+                            df = fund_data[fund_code]
+                            if not df.empty and 'close' in df.columns:
+                                close_price = f"{df['close'].iloc[-1]:.3f}"
+                                if 'daily_change' in df.columns:
+                                    daily_change = f"{df['daily_change'].iloc[-1]:.2f}%"
+                                elif len(df) >= 2:
+                                    prev_close = df['close'].iloc[-2]
+                                    if prev_close > 0:
+                                        daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
+
+                        content += f"| {fund_code} | {fund_name} | {close_price} | {daily_change} | {weight*100:.2f}% |\n"
+
+            last_rebalance_date = selection_results.get('last_rebalance_date', None)
+            if last_rebalance_date:
+                if hasattr(last_rebalance_date, 'strftime'):
+                    last_rebalance_str = last_rebalance_date.strftime('%Y-%m-%d')
+                else:
+                    last_rebalance_str = str(last_rebalance_date)
+
+                days_since_rebalance = (datetime.now() - pd.Timestamp(last_rebalance_date).to_pydatetime()).days if hasattr(last_rebalance_date, 'to_pydatetime') else 0
+                days_until_rebalance = max(0, holding_period - days_since_rebalance)
+
+                content += f"""
+---
+
+### 📊 调仓状态
+
+- **上次调仓日期**: {last_rebalance_str}
+- **已持仓天数**: {days_since_rebalance} 天
+- **持仓周期**: {holding_period} 天
+- **距下次调仓**: {days_until_rebalance} 天
+"""
+
+                if days_since_rebalance >= holding_period:
+                    content += f"""
+### 🔔 调仓提醒
+
+**距离调仓日已到，请检查是否需要调仓！**
+"""
+                else:
+                    progress = min(100, days_since_rebalance / holding_period * 100)
+                    progress_bar_length = 15
+                    filled_length = int(round(progress_bar_length * progress / 100))
+                    progress_bar = '█' * filled_length + '░' * (progress_bar_length - filled_length)
+
+                    content += f"""
+### 📈 持仓进度
+
+**进度条**: {progress_bar} {progress:.1f}%
+"""
+
+            if capital_growth is not None and not capital_growth.empty:
+                if 'capital' in capital_growth.columns:
+                    current_capital = capital_growth['capital'].iloc[-1]
+                    cumulative_return = capital_growth['cumulative_return'].iloc[-1] if 'cumulative_return' in capital_growth.columns else 0
+
+                    content += f"""
+
+### 💰 资金信息
+
+- **当前资金**: ¥{current_capital:,.2f}
+- **累计收益率**: {cumulative_return:.2f}%
+"""
+
+                    if len(capital_growth) >= 2:
+                        prev_capital = capital_growth['capital'].iloc[-2]
+                        if prev_capital > 0:
+                            daily_change = (current_capital - prev_capital) / prev_capital * 100
+                            content += f"- **前日涨跌幅**: {daily_change:.2f}%\n"
+
+                    if 'daily_change' in capital_growth.columns and len(capital_growth) > 0:
+                        weekly_change = capital_growth['capital'].iloc[-1] / capital_growth['capital'].iloc[-min(5, len(capital_growth))] - 1 if len(capital_growth) >= 5 else 0
+                        monthly_change = capital_growth['capital'].iloc[-1] / capital_growth['capital'].iloc[-min(20, len(capital_growth))] - 1 if len(capital_growth) >= 20 else 0
+                        content += f"- **周涨跌幅**: {weekly_change*100:.2f}%\n"
+                        content += f"- **月涨跌幅**: {monthly_change*100:.2f}%\n"
+
+                    if len(capital_growth) > holding_period:
+                        rolling_max = capital_growth['capital'].cummax()
+                        drawdown = (capital_growth['capital'] - rolling_max) / rolling_max * 100
+                        max_drawdown = drawdown.min()
+                        content += f"- **最大回撤**: {max_drawdown:.2f}%\n"
+
+            content += f"""
+
+---
+### ⚙️ 策略配置
+
+- 持仓周期: {holding_period} 天
+- 最大持仓数量: {max_holding_count} 只
+"""
+
+            return self.send_markdown_message(content)
+
+        except Exception as e:
+            print(f"构建Alarm通知消息时出错: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return False

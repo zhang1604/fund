@@ -30,7 +30,7 @@ symbol_list = response['基金代码'].tolist()
 print_lock = threading.Lock()
 
 # 创建全局的 mootdx 客户端
-tdx_client = Quotes.factory(market='std', bestip=True)
+tdx_client = Quotes.factory(market='std', ip='101.227.73.79', port=7709)
 
 
 def safe_print(*args, **kwargs):
@@ -208,7 +208,7 @@ def process_symbol(symbol):
 
 def main():
     # startTime = datetime(2020, 1, 1)  # 起始时间
-    max_workers = 1  # 最大线程数，根据网络情况和电脑性能调整
+    max_workers = 8  # 最大线程数，根据网络情况和电脑性能调整
 
     success_count = 0
     skip_count = 0

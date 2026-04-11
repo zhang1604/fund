@@ -1,0 +1,17 @@
+[Unit]
+Description=Fund Rotation Strategy System
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/user/基金轮动
+Environment="PYTHONPATH=/home/user/基金轮动"
+Environment="PYTHONIOENCODING=utf-8"
+Environment="LANG=zh_CN.UTF-8"
+ExecStart=/home/user/基金轮动/venv/bin/python3 /home/user/基金轮动/server_main.py
+StandardOutput=append:/home/user/基金轮动/data/logs/systemd.log
+StandardError=append:/home/user/基金轮动/data/logs/systemd_error.log
+
+[Install]
+WantedBy=multi-user.target

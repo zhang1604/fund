@@ -166,8 +166,8 @@ if __name__ == '__main__':
         # ====================================================================================================
         print("\n 🌀 开始发送企业微信通知...")
         # 传递 capital_curve 和 last_rebalance_date 给 send_backtest_notification 方法
-        # last_rebalance_date = selection_results.get('last_rebalance_date', None)
-        # notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
+        last_rebalance_date = selection_results.get('last_rebalance_date', None)
+        notifier.send_backtest_notification(evaluation_results, holdings_df, config, capital_growth, last_rebalance_date)
         
 
     else:

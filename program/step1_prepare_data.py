@@ -7,13 +7,14 @@ import pandas as pd
 import warnings
 from datetime import datetime
 from tqdm import tqdm
-import config
-from config import fund_path, min_kline_num, black_list, start_date, end_date
 
-def load_fund_data():
+def load_fund_data(config_module):
     """
     从本地加载基金数据
-    
+
+    Parameters:
+    config_module: 配置信息模块
+
     Returns:
     dict: 基金数据字典，key为基金代码，value为对应的DataFrame
     """
@@ -21,13 +22,14 @@ def load_fund_data():
     success_count = 0
     skip_count = 0
     type_skip_count = 0
-    
-    fund_type_filter = config.data_config.get('fund_type', ['股票型'])
-    
+
+    fund_path = config_module.data_config.get('fund_path')
+    fund_type_filter = config_module.data_config.get('fund_type', ['股票型'])
+
     if not os.path.exists(fund_path):
         print(f"❌ 基金数据路径不存在: {fund_path}")
         return fund_data
-    
+
     csv_files = [f for f in os.listdir(fund_path) if f.endswith('.csv')]
     
     print("正在加载基金数据...")
@@ -62,23 +64,34 @@ def load_fund_data():
     print(f"✅ 基金数据加载完成，成功加载 {success_count} 只基金，类型不符跳过 {type_skip_count} 只基金，其他跳过 {skip_count} 只基金")
     return fund_data
 
-def data_wrangling(fund_data):
+def data_wrangling(fund_data, config_module):
     """
     数据清洗和预处理
-    
+
     Parameters:
     fund_data (dict): 基金数据字典
-    
+    config_module: 配置信息模块
+
     Returns:
     dict: 清洗后的基金数据字典
     """
-    # 打印清洗前的基金数量
     print(f"\n 🌀 开始数据清洗...")
     print(f"🧮 清洗前基金数量: {len(fund_data)} 只")
-    
+
     cleaned_data = {}
-    
-    # 转换日期格式
+
+    start_date = config_module.data_config.get('start_date')
+    end_date = config_module.data_config.get('end_date')
+    if end_date is None:
+        end_date = getattr(config_module, 'end_date', '2095-12-31')
+    black_list = config_module.data_config.get('black_list', [])
+    min_kline_num = config_module.data_config.get('min_kline_num', 250 * 5)
+
+    if not start_date:
+        start_date = getattr(config_module, 'start_date', '2020-01-01')
+    if not end_date:
+        end_date = '2095-12-31'
+
     start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
     end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')
     
@@ -119,19 +132,19 @@ def data_wrangling(fund_data):
     
     return cleaned_data
 
-def save_to_hdf(data):
+def save_to_hdf(data, config_module):
     """
     保存数据到HDF文件
-    
+
     Parameters:
     data (dict): 要保存的数据字典
+    config_module: 配置信息模块
     """
     try:
-        # 定义固定的相对路径
-        file_path = os.path.join('data', 'cache', 'market_data.h5')
+        fund_path = config_module.data_config.get('fund_path')
+        file_path = os.path.join(fund_path, 'cache', 'market_data.h5')
         cache_dir = os.path.dirname(file_path)
-        
-        # 创建cache目录如果不存在
+
         if not os.path.exists(cache_dir):
             os.makedirs(cache_dir)
         
@@ -149,27 +162,20 @@ def save_to_hdf(data):
 def prepare_data(config_module):
     """
     准备数据主函数
-    
+
     Parameters:
     config_module (module): 配置信息模块
-    
+
     Returns:
     dict: 准备好的基金数据
     """
     print("🌀 开始准备数据...")
-    
-    # 忽略警告
-    warnings.filterwarnings('ignore')
-    
-    # 加载基金数据
-    fund_data = load_fund_data()
-    
-    # 数据清洗和预处理
-    cleaned_data = data_wrangling(fund_data)
 
-    
-    # 保存清洗后的数据到HDF文件
-    save_to_hdf(cleaned_data)
-    
+    warnings.filterwarnings('ignore')
+
+    fund_data = load_fund_data(config_module)
+    cleaned_data = data_wrangling(fund_data, config_module)
+    save_to_hdf(cleaned_data, config_module)
+
     return cleaned_data
     

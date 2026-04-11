@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Fund Rotation Strategy Timer
+Requires=fund-rotation.service
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

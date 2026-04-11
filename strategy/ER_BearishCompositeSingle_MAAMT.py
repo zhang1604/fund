@@ -72,7 +72,7 @@ data_config = {
     # 'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_dataz中获取数据路径
     'fund_path': f'data/fund-in-candle-csv',  # 基金数据路径
 
-    'start_date': '2021-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
+    'start_date': '2020-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
 
     # 'fund_type': ['股票型', '债券型', '货币型'],  # 基金类型筛选（支持单个字符串或列表）.step1中加载数据时过滤
     'fund_type': ['股票型'],  # 基金类型筛选（支持单个字符串或列表，如：'股票型' 或 ['股票型', '债券型']）

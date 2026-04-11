@@ -8,10 +8,7 @@ import numpy as np
 import os
 from datetime import datetime, timedelta
 from tqdm import tqdm
-import config
-from config import fund_path, start_date, end_date
 
-# 尝试导入通知器，如果失败则设为None
 try:
     from program.utils.wechat_notifier import WeChatNotifier
     WECHAT_NOTIFIER_AVAILABLE = True
@@ -19,18 +16,23 @@ except ImportError:
     WECHAT_NOTIFIER_AVAILABLE = False
     print("❌ 警告: 未找到 wechat_notifier 模块，将不发送企业微信通知")
 
-def load_benchmark_data():
+def load_benchmark_data(config):
     """
     加载基准数据（沪深300ETF和创业板ETF）
-    
+
+    Parameters:
+    config: 配置信息模块
+
     Returns:
     tuple: (benchmark_data1, benchmark_data2)
     """
-    # 转换日期格式
+    fund_path = config.data_config.get('fund_path')
+    start_date = config.backtest_time_config.get('start_date')
+    end_date = config.backtest_time_config.get('end_date')
+
     start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
     end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')
-    
-    # 尝试加载沪深300ETF作为基准数据1
+
     benchmark_file = os.path.join(fund_path, '159919.csv')
     benchmark_data1 = None
     if os.path.exists(benchmark_file):
@@ -576,27 +578,25 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     """
     根据选定的基金和调仓周期，计算资金曲线
     在每个调仓日重新选择基金
-    
+
     Parameters:
     config (module): 配置信息模块
     offset (int): 调仓起始偏移天数
     notifier (WeChatNotifier): 企业微信通知器（可选）
-    
+
     Returns:
     tuple: (pd.DataFrame: 资金曲线数据, dict: 最后一次调仓信息)
     """
-
-    # 直接从固定的HDF文件路径加载数据
-    fund_data_file = 'data/cache/fund_data_with_factors.h5'
+    fund_path = config.data_config.get('fund_path')
+    fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
     fund_data = load_from_hdf(fund_data_file)
-    
+
     if not fund_data:
         print("❌ 未能加载基金数据，无法进行回测")
         return pd.DataFrame()
-    
+
     print(f"✅ 成功加载 {len(fund_data)} 只基金的数据")
-    
-    # 获取调仓周期
+
     rebalance_days = config.holding_period
     
     print(f"🧮 调仓周期: {rebalance_days} ")
@@ -897,21 +897,19 @@ def save_results(capital_df, output_path='data/回测结果'):
 def select_funds(config, offset_list=None, notifier=None):
     """
     选择基金主函数（兼容backtest.py的调用接口）
-    
+
     Parameters:
     config (module): 配置信息模块
     offset_list (list): 调仓起始偏移天数列表，如果为None则使用config.offset_list
     notifier (WeChatNotifier): 企业微信通知器（可选）
-    
+
     Returns:
     dict: 包含资金增长率、持仓信息和基准数据的字典
     """
     print("🌀 开始基金轮动策略回测...")
-    
-    # 加载基准数据
-    benchmark_data1, benchmark_data2 = load_benchmark_data()
-    
-    # 如果没有提供offset_list，则从config中读取
+
+    benchmark_data1, benchmark_data2 = load_benchmark_data(config)
+
     if offset_list is None:
         # 执行回测
         print("=" * 80)
@@ -971,11 +969,10 @@ def select_funds(config, offset_list=None, notifier=None):
     # 构建持仓DataFrame
     holdings_df = pd.DataFrame()
     if not capital_df.empty and 'holdings' in capital_df.columns:
-        # 从HDF文件加载基金数据以获取基金名称
-        fund_data_file = 'data/cache/fund_data_with_factors.h5'
+        fund_path = config.data_config.get('fund_path')
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
         fund_data = load_from_hdf(fund_data_file)
-        
-        # 展开持仓信息
+
         holdings_list = []
         for idx, row in capital_df.iterrows():
             holdings = row['holdings']

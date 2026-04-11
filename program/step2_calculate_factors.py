@@ -11,9 +11,7 @@ import sys
 from datetime import datetime
 from tqdm import tqdm
 
-# 添加项目根目录到Python路径
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import config
 
 
 def load_from_hdf(file_path):
@@ -183,30 +181,30 @@ def save_to_hdf(data, file_path):
         import traceback
         traceback.print_exc()
 
-def calc_factors(config):
+def calc_factors(config_module):
     """
     因子计算主函数（适配选股逻辑模式）
-    
+
     Parameters:
-    config (dict): 配置信息
-    
+    config_module: 配置信息模块
+
     Returns:
     dict: 添加了因子值的基金数据字典
     """
-    market_data_file = 'data/cache/market_data.h5'
+    fund_path = config_module.data_config.get('fund_path')
+    market_data_file = os.path.join(fund_path, 'cache', 'market_data.h5')
     fund_data = load_from_hdf(market_data_file)
 
-    
     if not fund_data:
         print("❌ 未能加载基金数据，无法进行因子计算")
         return {}
-    
-    pre_filter_factors = config.factor_config.get('pre_filter_factors', [])
-    screening_factors = config.factor_config.get('screening_factors', [])
-    post_filter_factors = config.factor_config.get('post_filter_factors', [])
-    
-    holding_period = config.holding_period if hasattr(config, 'holding_period') else '1W'
-    
+
+    pre_filter_factors = config_module.factor_config.get('pre_filter_factors', [])
+    screening_factors = config_module.factor_config.get('screening_factors', [])
+    post_filter_factors = config_module.factor_config.get('post_filter_factors', [])
+
+    holding_period = config_module.holding_period if hasattr(config_module, 'holding_period') else '1W'
+
     if holding_period == '1D':
         period_days = 1
     elif holding_period == '1W':
@@ -215,35 +213,35 @@ def calc_factors(config):
         period_days = 30
     else:
         period_days = 20
-    
+
     for symbol, df in tqdm(fund_data.items(), desc="计算因子", unit="只"):
         try:
             df = pre_filter(df, pre_filter_factors)
             df = daily_change(df)
             df = factor_calculation(df, screening_factors)
             df = post_filtering(df, post_filter_factors)
-            
+
             if 'daily_change' in df.columns:
                 df['下周期每天涨跌幅'] = None
-                
+
                 if len(df) > period_days:
                     daily_changes_array = df['daily_change'].values
                     for i in range(len(df) - period_days):
                         future_changes = daily_changes_array[i+1:i+period_days+1]
                         df.iloc[i, df.columns.get_loc('下周期每天涨跌幅')] = ','.join(map(str, future_changes))
-                
+
                 df['下日_开盘买入涨跌幅'] = df['daily_change'].shift(-1)
                 df['下日_是否交易'] = 1
                 df['下日_开盘涨停'] = False
-            
+
             fund_data[symbol] = df
-            
+
         except Exception as e:
             print(f"❌ 处理基金 {symbol} 的因子计算时出错: {str(e)}")
             import traceback
             traceback.print_exc()
-    
-    cache_file_path = 'data/cache/fund_data_with_factors.h5'
+
+    cache_file_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
     save_to_hdf(fund_data, cache_file_path)
-    
+
     return fund_data
