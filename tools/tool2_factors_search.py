@@ -429,7 +429,7 @@ if __name__ == '__main__':
     
     # 开关控制：True=开启过滤因子优化，False=开启筛选因子优化
     # 只能选择其中一个开启，不能同时开启
-    ENABLE_FILTER_OPTIMIZATION = True  # 设置为False则开启筛选因子优化
+    ENABLE_FILTER_OPTIMIZATION = False  # 设置为False则开启筛选因子优化
     
     # ====================================================================================================
     # 区域1：过滤因子配置（前置过滤和后置过滤）
@@ -456,7 +456,7 @@ if __name__ == '__main__':
             # 'Ema7Slope',
             #  'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku', 'Kdj',
             # 'KdjJ', 
-            'MAAMT', 
+            # 'MAAMT', 
             # 'MA_Alignment', 
             # 'MACDDif', 
             # 'MaSlope',
@@ -469,7 +469,7 @@ if __name__ == '__main__':
             # 'ResidualVolatility', 'Rsi', 'Rsrs_std',
             #  'SVWapBias',
             #  'TMV',
-            #  'TrendConfirm',
+             'TrendConfirm',
             # 'Trend_score', 
             # 'Trend_score2', 
             # 'TurnoverRate',
@@ -505,41 +505,46 @@ if __name__ == '__main__':
     if not ENABLE_FILTER_OPTIMIZATION:
         # 开启筛选因子优化时，定义要优化的筛选因子列表和参数范围
         screening_factor_names = [
-            # 'bias_signal',
-            # '9_SharpeMomentum',
-            # 'ADX', 'AO', 'ATR','Rsi'  # 
-            #  'AdxMinus', 'AdxPlus', 'AdxVolWaves',
-            # 'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
+            'bias_signal',
+            '9_SharpeMomentum',
+            'ADX',
+             'AO', 'ATR','Rsi'  # 
+             'AdxMinus', 'AdxPlus', 'AdxVolWaves',
+            'Alpha006', 'Alpha101', 'Amv', 'AtrCloseRatio', 'BOP', 'BearishComposite',
             'BearishCompositeSingle', 
-            # 'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
-            # 'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
-            # 'CciBiasRatio', 
-            # 'CciBiasRatioStd', 
-            # 'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
-            # 'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
-            # 'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku',
-            # 'Kdj',
-            # 'KdjJ', 'MAAMT', 'MA_Alignment',
-            # 'MACDDif',
-            # 'MaSlope',
-            # 'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
-            # 'PctChangeABSMax', 'PctChangeMax',
-            #  'PctMax', 'PSY', 'QuoteVolumeMean',
-            # 'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
-            # 'ResidualVolatility', 'Rsi',
-            #  'SVWapBias',
-            #  'TMV', 'TrendConfirm',
-            # 'Trend_score', 'Trend_score2',
-            # 'TurnoverRate',
-            #  'UpRatio', 'UpTimeRatio', 'UpVolRatio',
-            # 'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
-            # 'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS',
-            # 'Volume_Ratio',
-            # 'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
-            # 'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
+            'Bias', 'BiasSma', 'Boll', 'Bolling', 'Bolling_v1',
+            'BOLL_Width', 'BreakoutPct', 'Cci', 'Cci_EMA', 'CciBiasDiff', 'CciBiasDiffStd',
+            'CciBiasRatio', 
+            'CciBiasRatioStd', 
+            'Cci_v3', 'Cci_v4', 'Cci_v5', 'CirculatingMcap',
+            'ClosePctChangeMax', 'Cmo', 'DaXueSheng', 'Dmom', 'Drawdown', 'DownTimeRatio',
+            'ER', 'Ema7Slope', 'GainLossRatio', 'Hdd', 'ILLIQ', 'ILLQStd', 'Ichimoku',
+            'Kdj',
+            'KdjJ', 
+            'MAAMT', 'MA_Alignment',
+            'MACDDif',
+            'MaSlope',
+            'MarketVolumeGrowth', 'MaxDrawdown', 'NatGator', 'NATR_Pct', 'PctChange',
+            'PctChangeABSMax', 'PctChangeMax',
+             'PctMax', 'PSY', 'QuoteVolumeMean',
+            'QuoteVolumeMeanQ', 'QuoteVolumeTpBias', 'QuoteVolumeVar', 'Rejection_Max',
+            'ResidualVolatility',
+             'Rsi',
+             'SVWapBias',
+             'TMV', 
+            'TrendConfirm',
+            'Trend_score', 
+            'Trend_score2',
+            'TurnoverRate',
+             'UpRatio', 'UpTimeRatio', 'UpVolRatio',
+            'VAB_Peak', 'VWapBias_Optimized', 'Vatsm', 'VegasTunnelBias', 'Vlt', 'Volume', 'VolumeMeanD', 'VolumeMeanRatio',
+            'VolumeMeanRatio_fall', 'VolumeStdRatio', 'VolumeUP', 'Volume_RS',
+            'Volume_Ratio',
+            'Vr', 'Week_High', 'WeightedFrequency', 'Z-CCI_EMA', 'ZfAbsMean', 'Zfstd',
+            'alpha_9', 'bias_signal', 'cdyh-Vatsm', '多头止盈', '改良的VWBias', 'roc'
         ]
-        screening_param_values = range(20, 40, 1)  # 参数范围：20, 21, 22
-        screening_ascending = [False]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
+        screening_param_values = range(20, 21, 1)  # 参数范围：20, 21, 22
+        screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
     else:
         # 关闭筛选因子优化时，从config.py读取配置
         screening_factor_names = [factor[0] for factor in config.screening_factors]

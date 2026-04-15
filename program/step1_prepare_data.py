@@ -81,16 +81,12 @@ def data_wrangling(fund_data, config_module):
     cleaned_data = {}
 
     start_date = config_module.data_config.get('start_date')
-    end_date = config_module.data_config.get('end_date')
-    if end_date is None:
-        end_date = getattr(config_module, 'end_date', '2095-12-31')
+    end_date = config_module.backtest_time_config.get('end_date', '2095-12-31')
     black_list = config_module.data_config.get('black_list', [])
     min_kline_num = config_module.data_config.get('min_kline_num', 250 * 5)
 
     if not start_date:
-        start_date = getattr(config_module, 'start_date', '2020-01-01')
-    if not end_date:
-        end_date = '2095-12-31'
+        start_date = config_module.backtest_time_config.get('start_date', '2020-01-01')
 
     start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
     end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')

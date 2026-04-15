@@ -746,20 +746,14 @@ def calculate_capital_growth(config, offset=0, notifier=None):
         
         # 计算当日收益
         if current_holdings or is_rebalance_day:
-            # 计算当日收益率
-            portfolio_return = 0
-            
-            # 初始化portfolio_return为0，确保总是有值
             portfolio_return = 0
             
             if is_rebalance_day and old_holdings:
-                # 检查调仓前后基金是否完全相同（包括数量和代码）
                 old_symbols = set(old_holdings.keys())
                 new_symbols = set(current_holdings.keys())
-                holdings_unchanged = (old_symbols == new_symbols) and (len(old_symbols) == len(new_symbols))
-                
-                if holdings_unchanged:
-                    # 调仓前后基金相同，按照普通日计算收益率
+                holdings_unchanged = (old_symbols == new_symbols)
+
+                if holdings_unchanged and old_holdings == current_holdings:
                     daily_returns = []
                     for symbol, weight in current_holdings.items():
                         if symbol in fund_data:
@@ -774,63 +768,53 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                     
                     if daily_returns:
                         portfolio_return = sum(daily_returns)
-                        # print(f"{date}: 调仓日但持仓未变化，按普通日计算收益率 {portfolio_return:.6f}")
                     else:
                         print(f"{date}:⚠️ 调仓日但持仓未变化，无法计算收益率，默认收益率为0")
                 else:
-                    # 调仓日且持仓变化：分别计算旧持仓和新持仓的收益
+                    c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
+
                     old_portfolio_return = 0
-                    new_portfolio_return = 0
-                    
-                    # 计算旧持仓的收益：(开盘价 - 前一日收盘价) / 前一日收盘价
                     if old_holdings:
                         for symbol, weight in old_holdings.items():
                             if symbol in fund_data:
                                 df = fund_data[symbol]
                                 df_date = df[df['date'] == date]
-                                if not df_date.empty and 'open' in df.columns and len(df) > 1 and df_date.index[0] > 0:
-                                    prev_close = df.iloc[df_date.index[0] - 1]['close']
-                                    open_price = df_date['open'].iloc[0]
-                                    if prev_close > 0:
-                                        old_return = (open_price - prev_close) / prev_close
-                                        old_portfolio_return += old_return * weight
-                                        # print(f"{date}: 旧持仓 {symbol} 从前一日收盘到开盘收益率: {old_return:.6f}, 权重: {weight:.4f}")
-                    
-                    # 计算新持仓的收益：(收盘价 - 开盘价) / 开盘价
+                                if not df_date.empty and 'daily_change' in df.columns:
+                                    daily_change = df_date['daily_change'].iloc[0]
+                                    if not pd.isna(daily_change):
+                                        old_portfolio_return += daily_change * weight
+
+                    capital_after_sell = current_capital * (1 + old_portfolio_return)
+                    sell_fee = capital_after_sell * c_rate
+                    capital_after_sell_fee = capital_after_sell - sell_fee
+
+                    new_portfolio_return = 0
                     if current_holdings:
                         for symbol, weight in current_holdings.items():
                             if symbol in fund_data:
                                 df = fund_data[symbol]
                                 df_date = df[df['date'] == date]
-                                if not df_date.empty and 'open' in df.columns and 'close' in df.columns:
-                                    open_price = df_date['open'].iloc[0]
-                                    close_price = df_date['close'].iloc[0]
-                                    if open_price > 0:
-                                        new_return = (close_price - open_price) / open_price
-                                        new_portfolio_return += new_return * weight
-                                        # print(f"{date}: 新持仓 {symbol} 从开盘到收盘收益率: {new_return:.6f}, 权重: {weight:.4f}")
-                    
-                    # 总收益率 = 旧持仓收益率 + 新持仓收益率
-                    portfolio_return = old_portfolio_return + new_portfolio_return
-                    
-                    # 扣除手续费（仅在调仓日且持仓变化时扣除）
-                    c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
-                    portfolio_return = portfolio_return * (1 - c_rate)
-                    # print(f"{date}: 调仓日且持仓变化，总收益率 {old_portfolio_return + new_portfolio_return:.6f}，扣除手续费后收益率 {portfolio_return:.6f}")
+                                if not df_date.empty and 'daily_change' in df.columns:
+                                    daily_change = df_date['daily_change'].iloc[0]
+                                    if not pd.isna(daily_change):
+                                        new_portfolio_return += daily_change * weight
+
+                    buy_fee = capital_after_sell_fee * c_rate
+                    capital_after_buy_fee = capital_after_sell_fee - buy_fee
+                    capital_end = capital_after_buy_fee * (1 + new_portfolio_return)
+
+                    portfolio_return = (capital_end / current_capital) - 1
             else:
-                # 非调仓日：使用当前持仓计算从昨日收盘到今日收盘的收益率
                 daily_returns = []
                 for symbol, weight in current_holdings.items():
                     if symbol in fund_data:
                         df = fund_data[symbol]
                         df_date = df[df['date'] == date]
-                        if not df_date.empty and 'close' in df.columns and len(df) > 1 and df_date.index[0] > 0:
-                            prev_close = df.iloc[df_date.index[0] - 1]['close']
-                            curr_close = df_date['close'].iloc[0]
-                            if prev_close > 0:
-                                daily_return = (curr_close - prev_close) / prev_close
-                                daily_returns.append(daily_return * weight)
-                
+                        if not df_date.empty and 'daily_change' in df.columns:
+                            daily_change = df_date['daily_change'].iloc[0]
+                            if not pd.isna(daily_change):
+                                daily_returns.append(daily_change * weight)
+
                 if daily_returns:
                     portfolio_return = sum(daily_returns)
 

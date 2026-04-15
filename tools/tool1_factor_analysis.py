@@ -32,6 +32,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import config
+from program.step2_calculate_factors import calc_factors, load_from_hdf
+from program.step1_prepare_data import prepare_data
 
 
 class FactorAnalyzer:
@@ -57,17 +59,21 @@ class FactorAnalyzer:
         # 持仓周期
         self.holding_period = self.config.holding_config.get('holding_period', 5)
         
-    def load_factor_data(self, data_path: str = 'data/cache/fund_data_with_factors.h5') -> Dict:
+    def load_factor_data(self, data_path: str = None) -> Dict:
         """
         从HDF文件加载因子数据
-        
+
         Parameters:
-        data_path (str): HDF文件路径
-        
+        data_path (str): HDF文件路径，如果为None则使用config中的fund_path
+
         Returns:
         dict: 基金数据字典
         """
-        print("正在加载因子数据...")
+        if data_path is None:
+            fund_path = self.config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+            data_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+
+        print(f"正在加载因子数据: {data_path}")
         try:
             data = {}
             with pd.HDFStore(data_path, mode='r') as store:
@@ -244,25 +250,22 @@ class FactorAnalyzer:
         
         factor_col = f'{factor_name}_{factor_param}'
         all_data = []
-        
+
         for symbol, df in filtered_data.items():
             if factor_col not in df.columns:
                 continue
-            
-            # 提取因子值和未来收益
+
             factor_df = df[['date', factor_col]].copy()
             factor_df['symbol'] = symbol
-            
-            # 计算未来收益（下持仓周期的收益率）
+
             if 'daily_change' in df.columns:
-                # 计算未来N天的累计收益率
-                factor_df['future_return'] = df['daily_change'].shift(-1)
-                for i in range(2, self.holding_period + 1):
-                    factor_df['future_return'] += df['daily_change'].shift(-i)
-            
-            # 去除空值
+                if len(df) > 0:
+                    factor_df['future_return'] = df['daily_change'].shift(-1)
+                    for i in range(2, self.holding_period + 1):
+                        factor_df['future_return'] += df['daily_change'].shift(-i)
+
             factor_df = factor_df.dropna(subset=[factor_col, 'future_return'])
-            
+
             all_data.append(factor_df)
         
         if all_data:
@@ -1113,12 +1116,13 @@ class FactorAnalyzer:
         return str(report_path)
 
 
-def run_factor_analysis(use_pre_filter: bool = True):
+def run_factor_analysis(use_pre_filter: bool = True, skip_factor_calculation: bool = False):
     """
     运行因子分析主函数
-    
+
     Parameters:
     use_pre_filter (bool): 是否使用前置过滤，默认为True
+    skip_factor_calculation (bool): 是否跳过因子计算（True=直接加载已计算的因子数据）
     """
     print("="*60)
     print("基金轮动策略 - 因子分析模块")
@@ -1127,128 +1131,30 @@ def run_factor_analysis(use_pre_filter: bool = True):
     else:
         print("不使用前置过滤")
     print("="*60)
-    
-    # 创建因子分析器
-    analyzer = FactorAnalyzer()
-    
-    # 加载因子数据
-    analyzer.load_factor_data()
-    
-    # 定义要分析的因子配置
-    # 格式: (因子名称, 因子参数)
-    factor_configs = [
-        # 从config.py的screening_factors中提取因子配置
-        # 格式转换: (因子名称, 排序方式, 因子参数, 因子权重) -> (因子名称, 因子参数)
-        # ('9_SharpeMomentum', 20),
-        # ('ADX', 14),
-        # ('AO', 20),
-        # ('ATR', 20),
-        # ('AdxMinus', 14),
-        # ('AdxPlus', 14),
-        # ('AdxVolWaves', 20),
-        # ('Alpha006', 20),
-        # ('Alpha101', 20),
-        # ('AmtShk', (5, 20)),
-        # ('Amv', 20),
-        # ('AtrCloseRatio', 30),
-        # ('BOP', 20),
-        ('BearishComposite', 20),
-        ('BearishCompositeSingle', 20),
-        # ('Bias', 20),
-        # ('bias_signal', 20),
 
-        # ('BiasSma', 20),
-        # ('Boll', 20),
-        # ('Bolling', 20),
-        # ('Bolling_v1', 20),
-        # ('BOLL_Width', 20),
-        # ('BreakoutPct', 20),
-        # ('Cci', 14),
-        # ('Cci_EMA', 100),
-        # ('CciBiasDiff', 14),
-        # ('CciBiasDiffStd', 14),
-        # ('CciBiasRatio', 30),
-        # ('CciBiasRatioStd', 30),
-        # ('Cci_v3', 14),
-        # ('Cci_v4', 14),
-        # ('Cci_v5', 14),
-        # ('CirculatingMcap', 20),
-        # ('ClosePctChangeMax', 30),
-        # ('Cmo', 20),
-        # ('DaXueSheng', 20),
-        # ('Dmom', 20),
-        # ('Drawdown', 20),
-        # ('DownTimeRatio', 30),
-        # ('ER', 20),
-        # ('Ema7Slope', 7),
-        # ('GainLossRatio', 30),
-        # ('Hdd', 20),
-        # ('ILLIQ', 20),
-        # ('ILLQStd', 40),
-        # ('Ichimoku', 20),
-        # ('Kdj', 20),
-        # ('KdjJ', 9),
-        # ('Keltnerchannel', 20),
-        # ('MAAMT', 20),
-        # ('MA_Alignment', 20),
-        # ('MA_Cross', (40, 400)),
-        # ('MACDDif', 12),
-        # ('MaSlope', 20),
-        # ('MarketVolumeGrowth', 20),
-        # ('MaxDrawdown', 60),
-        # ('MLRsi', (14, True, 'Ema', 4, 6, 15, 85, 5, 8, 800, 1500)),
-        # ('NatGator', 20),
-        # ('NATR_Pct', 20),
-        # ('PctChange', 30),
-        # ('PctChangeABSMax', 30),
-        # ('PctChangeMax', 30),
-        # ('PctMax', 30),
-        # ('PSY', 12),
-        # ('QuoteVolumeMean', 20),
-        # ('QuoteVolumeMeanQ', 72),
-        # ('QuoteVolumeTpBias', 20),
-        # ('QuoteVolumeVar', 20),
-        # ('Rejection_Max', 20),
-        # ('ResidualVolatility', 20),
-        # ('Rsi', 14),
-        # ('SVWapBias', 20),
-        # ('TMV', 20),
-        # ('TrendConfirm', 20),
-        # ('Trend_score', 20),
-        # ('Trend_score2', 20),
-        # ('TurnoverRate', 20),
-        # ('UpRatio', 60),
-        # ('UpTimeRatio', 30),
-        # ('UpVolRatio', 20),
-        # ('VAB_Peak', 20),
-        # ('VP_Momentum_Ratio', (20, 20, 20)),
-        # ('VWapBias_Optimized', 20),
-        # ('VWBias', 20),
-        # ('Vatsm', 20),
-        # ('VegasTunnelBias', 20),
-        # ('Vlt', 20),
-        # ('Volume', 20),
-        # ('VolumeMeanD', 20),
-        # ('VolumeMeanRatio', 20),
-        # ('VolumeMeanRatio_fall', 20),
-        # ('VolumeStdRatio', 20),
-        # ('VolumeUP', 20),
-        # ('Volume_RS', 20),
-        # ('Volume_Ratio', 20),
-        # ('Vr', 20),
-        # ('Week_High', 20),
-        # ('WeightedFrequency', 20),
-        # ('Z-CCI_EMA', 14),
-        # ('ZfAbsMean', 20),
-        # ('Zfstd', 20),
-        # ('alpha_9', 20),
-        # ('bias_signal', 20),
-        # ('cdyh-Vatsm', 20),
-        # ('多头止盈', 20),
-        # ('改良的VWBias', 20),
-        # ('roc', 20),
-    ]
-    
+    if skip_factor_calculation:
+        print("\n跳过因子计算，直接加载已计算的因子数据...")
+    else:
+        print("\n步骤1: 准备数据...")
+        prepare_data(config)
+
+        print("\n步骤2: 计算因子...")
+        calc_factors(config)
+
+    print("\n步骤3: 加载因子数据...")
+    analyzer = FactorAnalyzer()
+    analyzer.load_factor_data()
+
+    factor_configs = []
+    for factor_name, sort_order, factor_param, weight in config.screening_factors:
+        if isinstance(factor_param, tuple):
+            factor_configs.append((factor_name, factor_param))
+        else:
+            factor_configs.append((factor_name, factor_param))
+
+    print(f"\n从 config.py 加载了 {len(factor_configs)} 个因子配置")
+    print("因子分析模式：每个因子独立分析")
+
     # 运行多因子分析
     results = analyzer.analyze_multiple_factors(
         factor_configs=factor_configs,
@@ -1268,4 +1174,13 @@ def run_factor_analysis(use_pre_filter: bool = True):
 
 
 if __name__ == "__main__":
-    run_factor_analysis(use_pre_filter=True)
+    import argparse
+    parser = argparse.ArgumentParser(description='因子分析模块')
+    parser.add_argument('--skip-calc', action='store_true', help='跳过因子计算，直接加载已计算的因子数据')
+    parser.add_argument('--no-pre-filter', action='store_true', help='不使用前置过滤')
+    args = parser.parse_args()
+
+    run_factor_analysis(
+        use_pre_filter=not args.no_pre_filter,
+        skip_factor_calculation=args.skip_calc
+    )

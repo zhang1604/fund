@@ -17,7 +17,7 @@
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    ('ER', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
+    # ('ER', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
     # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
     # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
 ]
@@ -43,7 +43,7 @@ screening_factors = [
     # ('AtrCloseRatio', False, 30, 0.5),
     # ('BOP', False, 20, 0.5),
     # ('BearishComposite', False, 20, 0.5),
-    ('BearishCompositeSingle', False, 34, 1),
+    # ('BearishCompositeSingle', False, 34, 1),
     # ('Bias', False, 20, 0.5),
     # ('BiasSma', False, 20, 0.5),
     # ('Boll', False, 20, 0.5),
@@ -100,7 +100,7 @@ screening_factors = [
     # ('QuoteVolumeMeanQ', False, 72, 0.5),
     # ('QuoteVolumeTpBias', False, 20, 0.5),
     # ('QuoteVolumeVar', False, 20, 0.5),
-    # ('Rejection_Max', False, 20, 0.5),
+    ('Rejection_Max', False, 20, 0.5),
     # ('ResidualVolatility', True, 20, 0.5),
     # ('Rsi', False, 14, 1),
 
@@ -160,7 +160,7 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    ('MAAMT', 28, 'pct:<20', True),  # 保留收盘价排名前50%的数据
+    # ('MAAMT', 28, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ATR', 18, 'pct:>50', False),  # 保留收盘价排名前50%的数据
     # ('ER', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
@@ -183,7 +183,7 @@ factor_config = {
 
 holding_config = {
     'holding_period': 10,  # 持仓周期（天数）
-'max_holding_count': 5,  # 最大持仓基金数量
+    'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
 }
@@ -196,12 +196,6 @@ backtest_time_config = {
     'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
     'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
-
-# ====================================================================================================
-# 测试模式配置
-# ====================================================================================================
-TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
-TEST_FUND_COUNT = 10  # 测试模式下的基金数量
 
 # ====================================================================================================
 # 数据配置

@@ -16,10 +16,11 @@ import importlib.util
 
 os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
-TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 10  # 测试模式下的基金数量
 
 CONFIG_FILES = [
+    'strategy.ER_BearishCompositeSingle_MAAMT',
     'strategy.config_ADX_RSI_ATR',
     'strategy.config_Vr_CciBiasRatioStd_Ema7Slope',
 ]
@@ -150,11 +151,16 @@ def run_all_alarms():
         print("未找到任何策略配置文件")
         return
 
-    first_config_name, first_config_path = config_files[0]
-    print(f"\n加载首个配置: {first_config_name}")
-    first_config_module = load_config_module(first_config_name, first_config_path)
-    if first_config_module is None:
-        print(f"加载首个配置 {first_config_name} 失败")
+    all_config_modules = []
+    for config_name, config_path in config_files:
+        config_module = load_config_module(config_name, config_path)
+        if config_module is not None:
+            all_config_modules.append((config_name, config_module))
+        else:
+            print(f"跳过配置 {config_name}，加载失败")
+
+    if not all_config_modules:
+        print("所有配置加载失败")
         return
 
     print("\n" + "-" * 60)
@@ -164,19 +170,16 @@ def run_all_alarms():
     get_fund_in_data_main()
 
     print("\n" + "-" * 60)
-    print("步骤2: 准备数据... (仅执行一次)")
+    print("步骤2: 准备数据... (每个策略独立准备)")
     print("-" * 60)
-    prepare_data(first_config_module)
+    for config_name, config_module in all_config_modules:
+        print(f"\n为策略 {config_name} 准备数据...")
+        prepare_data(config_module)
 
-    for i, (config_name, config_path) in enumerate(config_files):
+    for i, (config_name, config_module) in enumerate(all_config_modules):
         print(f"\n{'=' * 60}")
-        print(f"处理策略 {i+1}/{len(config_files)}: {config_name}")
+        print(f"处理策略 {i+1}/{len(all_config_modules)}: {config_name}")
         print(f"{'=' * 60}")
-
-        config_module = load_config_module(config_name, config_path)
-        if config_module is None:
-            print(f"跳过配置 {config_name}，加载失败")
-            continue
 
         try:
             webhook_url = config_module.notification_config.get('webhook_url', '')
