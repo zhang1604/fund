@@ -759,12 +759,10 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                         if symbol in fund_data:
                             df = fund_data[symbol]
                             df_date = df[df['date'] == date]
-                            if not df_date.empty and 'close' in df.columns and len(df) > 1 and df_date.index[0] > 0:
-                                prev_close = df.iloc[df_date.index[0] - 1]['close']
-                                curr_close = df_date['close'].iloc[0]
-                                if prev_close > 0:
-                                    daily_return = (curr_close - prev_close) / prev_close
-                                    daily_returns.append(daily_return * weight)
+                            if not df_date.empty and 'daily_change' in df.columns:
+                                daily_change = df_date['daily_change'].iloc[0]
+                                if not pd.isna(daily_change):
+                                    daily_returns.append(daily_change * weight)
                     
                     if daily_returns:
                         portfolio_return = sum(daily_returns)
@@ -773,36 +771,36 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                 else:
                     c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
 
-                    old_portfolio_return = 0
+                    overnight_return = 0
                     if old_holdings:
                         for symbol, weight in old_holdings.items():
                             if symbol in fund_data:
                                 df = fund_data[symbol]
                                 df_date = df[df['date'] == date]
-                                if not df_date.empty and 'daily_change' in df.columns:
-                                    daily_change = df_date['daily_change'].iloc[0]
-                                    if not pd.isna(daily_change):
-                                        old_portfolio_return += daily_change * weight
+                                if not df_date.empty and 'overnight_return' in df.columns:
+                                    ret = df_date['overnight_return'].iloc[0]
+                                    if not pd.isna(ret):
+                                        overnight_return += ret * weight
 
-                    capital_after_sell = current_capital * (1 + old_portfolio_return)
+                    capital_after_sell = current_capital * (1 + overnight_return)
                     sell_fee = capital_after_sell * c_rate
                     capital_after_sell_fee = capital_after_sell - sell_fee
 
-                    new_portfolio_return = 0
+                    buy_fee = capital_after_sell_fee * c_rate
+                    capital_after_buy_fee = capital_after_sell_fee - buy_fee
+
+                    intraday_return = 0
                     if current_holdings:
                         for symbol, weight in current_holdings.items():
                             if symbol in fund_data:
                                 df = fund_data[symbol]
                                 df_date = df[df['date'] == date]
-                                if not df_date.empty and 'daily_change' in df.columns:
-                                    daily_change = df_date['daily_change'].iloc[0]
-                                    if not pd.isna(daily_change):
-                                        new_portfolio_return += daily_change * weight
+                                if not df_date.empty and 'intraday_return' in df.columns:
+                                    ret = df_date['intraday_return'].iloc[0]
+                                    if not pd.isna(ret):
+                                        intraday_return += ret * weight
 
-                    buy_fee = capital_after_sell_fee * c_rate
-                    capital_after_buy_fee = capital_after_sell_fee - buy_fee
-                    capital_end = capital_after_buy_fee * (1 + new_portfolio_return)
-
+                    capital_end = capital_after_buy_fee * (1 + intraday_return)
                     portfolio_return = (capital_end / current_capital) - 1
             else:
                 daily_returns = []

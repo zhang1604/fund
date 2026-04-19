@@ -75,6 +75,11 @@ def daily_change(df):
     pd.DataFrame: 添加了每日变化率的基金数据
     """
     df['daily_change'] = df['close'].pct_change().fillna(0)
+    
+    df['overnight_return'] = ((df['open'] - df['close'].shift(1)) / df['close'].shift(1)).fillna(0)
+    
+    df['intraday_return'] = ((df['close'] - df['open']) / df['open']).fillna(0)
+    
     return df
 
 def factor_calculation(df, screening_factors):

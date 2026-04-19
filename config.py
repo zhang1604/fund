@@ -19,7 +19,7 @@ pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('ER', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
     # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
-    # ('ADX', 20, 'pct:>80', False),  # 保留收盘价排名前50%的数据
+    # ('AdxVolWaves', 78, 'pct:<40', False),  # 保留收盘价排名前50%的数据
 ]
 
 # 筛选因子配置
@@ -57,8 +57,8 @@ screening_factors = [
 
     # ('CciBiasRatioStd', True, 20, 1),
 
-    # ('CciBiasRatio', False, 30, 0.5),
-    # ('CciBiasRatioStd', False, 30, 0.5),
+    # ('CciBiasRatio', False, 30, 1),
+    ('CciBiasRatioStd', True, 20, 1),
     # ('Cci_v3', False, 14, 0.5),
     # ('Cci_v4', False, 14, 0.5),
     # ('Cci_v5', False, 14, 0.5),
@@ -100,7 +100,7 @@ screening_factors = [
     # ('QuoteVolumeMeanQ', False, 72, 0.5),
     # ('QuoteVolumeTpBias', False, 20, 0.5),
     # ('QuoteVolumeVar', False, 20, 0.5),
-    ('Rejection_Max', False, 20, 0.5),
+    # ('Rejection_Max', False, 20, 0.5),
     # ('ResidualVolatility', True, 20, 0.5),
     # ('Rsi', False, 14, 1),
 
@@ -115,7 +115,7 @@ screening_factors = [
     # ('UpRatio', False, 60, 0.5),
     # ('UpTimeRatio', False, 30, 0.5),
     # ('UpVolRatio', False, 20, 0.5),
-    # ('VAB_Peak', False, 20, 0.5),
+    # ('VAB_Peak', True, 52, 1),
     # ('VP_Momentum_Ratio', False, (20, 20, 20), 0.5),  # 需要3个参数，作为元组传入
 
 
@@ -183,7 +183,7 @@ factor_config = {
 
 holding_config = {
     'holding_period': 10,  # 持仓周期（天数）
-    'max_holding_count': 5,  # 最大持仓基金数量
+    'max_holding_count': 10,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
 }
