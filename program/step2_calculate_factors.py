@@ -83,18 +83,6 @@ def daily_change(df):
     return df
 
 def factor_calculation(df, screening_factors):
-    """
-    因子计算和综合评分
-    
-    Parameters:
-    df (pd.DataFrame): 基金数据
-    screening_factors (list): 筛选因子配置
-    
-    Returns:
-    pd.DataFrame: 添加了因子值和综合评分的基金数据
-    """
-    total_score = pd.Series(0.0, index=df.index, dtype=np.float64)
-    
     for factor_name, sort_order, factor_param, weight in screening_factors:
         try:
             factor_module = importlib.import_module(f'factors.{factor_name}')
@@ -103,23 +91,9 @@ def factor_calculation(df, screening_factors):
             
             df = signal_func(df, factor_param, factor_col_name)
             df[factor_col_name] = df[factor_col_name].fillna(0)
-            
-            factor_values = df[factor_col_name].astype(np.float64)
-            
-            if not factor_values.empty and factor_values.std() != 0:
-                normalized_values = (factor_values - factor_values.mean()) / factor_values.std()
-            else:
-                normalized_values = factor_values
-            
-            if not sort_order:
-                normalized_values = -normalized_values
-            
-            total_score += normalized_values * weight
-            
         except Exception as e:
             print(f"❌ 计算筛选因子 {factor_name} 时出错: {str(e)}")
     
-    df['Total_Score'] = total_score
     return df
 
 def post_filtering(df, post_filter_factors):
@@ -208,16 +182,18 @@ def calc_factors(config_module):
     screening_factors = config_module.factor_config.get('screening_factors', [])
     post_filter_factors = config_module.factor_config.get('post_filter_factors', [])
 
-    holding_period = config_module.holding_period if hasattr(config_module, 'holding_period') else '1W'
+    holding_period = config_module.holding_period if hasattr(config_module, 'holding_period') else 10
 
-    if holding_period == '1D':
+    if isinstance(holding_period, int) or isinstance(holding_period, float):
+        period_days = int(holding_period)
+    elif holding_period == '1D':
         period_days = 1
     elif holding_period == '1W':
         period_days = 7
     elif holding_period == '1M':
         period_days = 30
     else:
-        period_days = 20
+        period_days = 10
 
     for symbol, df in tqdm(fund_data.items(), desc="计算因子", unit="只"):
         try:

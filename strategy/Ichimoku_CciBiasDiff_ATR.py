@@ -1,0 +1,167 @@
+"""
+Ichimoku_CciBiasDiff_ATR_6.03
+"""
+
+# ====================================================================================================
+# 因子配置
+# ====================================================================================================
+
+# 前置过滤因子配置
+# 格式: (因子名称, 因子参数, 过滤规则, 是否保留满足条件的数据)
+# 举例: ('QuoteVolumeMean', 72, 'pct:>=0.8', True)
+# 支持三种过滤规则:
+# - rank: 排名过滤 (如 'rank:<10' 仅保留前10名)
+# - pct: 百分比过滤 (如 'pct:<80' 仅保留前80%) 
+# - val: 数值过滤 (如 'val:<0.1' 仅保留小于0.1的数据)
+# 支持的操作符: >, >=, <, <=, ==, !=
+pre_filter_factors = [
+    # 示例前置过滤因子 - 使用已存在的列进行过滤
+    ('Ichimoku', 23, 'pct:<30', False),  # 保留收盘价排名前50%的数据
+]
+
+# 筛选因子配置
+# 格式: (因子名称, 排序方式, 因子参数, 因子权重)
+# 排序方式: True为升序(从小到大), False为降序(从大到小)
+# 举例: ('VWapBias', False, 600, 0.5)
+# 注意：对于需要多个参数的因子，参数应为元组格式
+screening_factors = [
+
+    ('CciBiasDiff', False, 24    , 1),
+   
+]
+
+post_filter_factors = [
+  
+    ('ATR', 92, 'pct:<30', True),  # 保留收盘价排名前50%的数据
+
+]
+
+# 因子配置字典
+factor_config = {
+    'pre_filter_factors': pre_filter_factors,
+    'screening_factors': screening_factors,
+    'post_filter_factors': post_filter_factors,
+}
+
+# ====================================================================================================
+# 持仓配置
+# ====================================================================================================
+
+holding_config = {
+    'holding_period': 10,  # 持仓周期（天数）
+    'max_holding_count': 10,  # 最大持仓基金数量
+    'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
+    'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
+    'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
+    'keep_holding_on_empty': True,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
+}
+
+# ====================================================================================================
+# 回测时间配置
+# ====================================================================================================
+
+backtest_time_config = {
+    'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
+    'end_date': '2095-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
+}
+
+# ====================================================================================================
+# 数据配置
+# ====================================================================================================
+
+data_config = {
+    # 'fund_path': r"E:\fund\fund-in-candle-csv-（含货币）",  # 基金数据路径
+    # 'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_dataz中获取数据路径
+    'fund_path': f'data/fund-in-candle-csv',  # 基金数据路径
+
+    'start_date': '2020-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
+
+    # 'fund_type': ['股票型', '债券型', '货币型'],  # 基金类型筛选（支持单个字符串或列表）.step1中加载数据时过滤
+    'fund_type': ['股票型'],  # 基金类型筛选（支持单个字符串或列表，如：'股票型' 或 ['股票型', '债券型']）
+
+    # 'black_list': ['债', '货币', '短融'],  # 基金交易拉黑名单
+    'black_list': [],  # 基金交易拉黑名单，step1中data_wrangling中过滤
+
+    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
+}
+
+# ====================================================================================================
+# 策略配置
+# ====================================================================================================
+
+strategy_config = {
+    'backtest_name': 'Ichimoku_CciBiasDiff_ATR（华宝证券）',  # 回测组名称
+}
+
+# ====================================================================================================
+# 资金和费用配置
+# ====================================================================================================
+
+capital_config = {
+    'initial_usdt': 10000,  # 初始资金
+    'leverage': 1,  # 杠杆数
+    'spot_c_rate': 5 / 10000,  # 现货手续费(包含滑点)
+}
+
+# ====================================================================================================
+# 输出配置
+# ====================================================================================================
+
+output_config = {
+    'output_path': 'data/回测结果',  # 输出路径
+}
+
+# ====================================================================================================
+# 通知配置
+# ====================================================================================================
+
+notification_config = {
+    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b6111cb8-c06c-4bcb-a2fa-94d9993248fa', 
+     # 企业微信机器人webhook地址
+}
+
+# ====================================================================================================
+# 总配置字典（方便统一访问）
+# ====================================================================================================
+
+config = {
+    'factor': factor_config,
+    'holding': holding_config,
+    'backtest_time': backtest_time_config,
+    'data': data_config,
+    'strategy': strategy_config,
+    'capital': capital_config,
+    'output': output_config,
+    'notification': notification_config,
+}
+
+# ====================================================================================================
+# 兼容性配置（保持原有变量名，确保向后兼容）
+# ====================================================================================================
+
+# 因子配置
+holding_period = holding_config['holding_period']
+max_holding_count = holding_config['max_holding_count']
+reallocate_funds = holding_config['reallocate_funds']
+offset_list = holding_config['offset_list']
+
+# 回测时间配置
+start_date = backtest_time_config['start_date']
+end_date = backtest_time_config['end_date']
+
+# 数据配置
+fund_path = data_config['fund_path']
+black_list = data_config['black_list']
+min_kline_num = data_config['min_kline_num']
+
+# 策略配置
+backtest_name = strategy_config['backtest_name']
+
+# 资金和费用配置
+initial_usdt = capital_config['initial_usdt']
+leverage = capital_config['leverage']
+spot_c_rate = capital_config['spot_c_rate']
+
+# 输出配置
+output_path = output_config['output_path']

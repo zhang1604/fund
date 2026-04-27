@@ -246,12 +246,12 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     
     # 创建子图
     fig = make_subplots(
-        rows=3, cols=1,
+        rows=4, cols=1,
         shared_xaxes=True,
         vertical_spacing=0.06,
-        subplot_titles=('净值曲线', '持仓基金数量', '日收益率'),
-        row_heights=[0.3, 0.1, 0.2],
-        specs=[[{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": False}],]
+        subplot_titles=('净值曲线', '持仓基金数量', '日收益率', '资金构成'),
+        row_heights=[0.3, 0.1, 0.15, 0.15],
+        specs=[[{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": True}]]
     )
     
 
@@ -304,11 +304,74 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
             y=net_value,
             mode='lines',
             name='策略净值',
-            line=dict(color='#1f77b4', width=2),  # 增加线宽，突出显示
+            line=dict(color='#1f77b4', width=2),
             hovertemplate='日期: %{x}<br>净值: %{y:.4f}<extra></extra>'
         ),
         row=1, col=1
     )
+    
+    # 在净值曲线终点添加数值标注
+    if len(net_value) > 0:
+        last_date = capital_curve_copy['date'].iloc[-1]
+        last_net_value = net_value.iloc[-1]
+        fig.add_trace(
+            go.Scatter(
+                x=[last_date],
+                y=[last_net_value],
+                mode='markers+text',
+                name='最终净值',
+                marker=dict(color='#1f77b4', size=8, symbol='circle'),
+                text=[f'{last_net_value:.2f}'],
+                textposition='middle right',
+                textfont=dict(color='#1f77b4', size=12, family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif'),
+                hoverinfo='skip',
+                showlegend=False
+            ),
+            row=1, col=1
+        )
+    
+    # 在基准线终点添加数值标注
+    if benchmark_data1 is not None and not benchmark_data1.empty:
+        benchmark_normalized = benchmark_data1['close'] / benchmark_data1['close'].iloc[0]
+        if len(benchmark_normalized) > 0:
+            b1_last_date = benchmark_data1['date'].iloc[-1]
+            b1_last_value = benchmark_normalized.iloc[-1]
+            fig.add_trace(
+                go.Scatter(
+                    x=[b1_last_date],
+                    y=[b1_last_value],
+                    mode='markers+text',
+                    name='沪深300终值',
+                    marker=dict(color='#ff7f0e', size=6, symbol='circle'),
+                    text=[f'{b1_last_value:.2f}'],
+                    textposition='middle right',
+                    textfont=dict(color='#ff7f0e', size=10, family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif'),
+                    hoverinfo='skip',
+                    showlegend=False
+                ),
+                row=1, col=1
+            )
+
+    if benchmark_data2 is not None and not benchmark_data2.empty:
+        benchmark2_normalized = benchmark_data2['close'] / benchmark_data2['close'].iloc[0]
+        if len(benchmark2_normalized) > 0:
+            b2_last_date = benchmark_data2['date'].iloc[-1]
+            b2_last_value = benchmark2_normalized.iloc[-1]
+            fig.add_trace(
+                go.Scatter(
+                    x=[b2_last_date],
+                    y=[b2_last_value],
+                    mode='markers+text',
+                    name='创业板终值',
+                    marker=dict(color='#FF4500', size=6, symbol='circle'),
+                    text=[f'{b2_last_value:.2f}'],
+                    textposition='middle right',
+                    textfont=dict(color='#FF4500', size=10, family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif'),
+                    hoverinfo='skip',
+                    showlegend=False
+                ),
+                row=1, col=1
+            )
     
     # 添加持仓基金数量柱状图
     # 创建自定义的hover文本，包含基金名称和数量
@@ -349,6 +412,60 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
         row=3, col=1
     )
     
+    # 添加资金构成图（股票市值 + 现金，合计）
+    # 闲置现金在左侧Y轴，股票市值在右侧Y轴，合计在右侧Y轴
+    if 'stock_market_value' in capital_curve_copy.columns and 'cash' in capital_curve_copy.columns:
+        stock_value = capital_curve_copy['stock_market_value'].fillna(0)
+        cash_value = capital_curve_copy['cash'].fillna(0)
+        total_value = stock_value + cash_value
+    elif 'stock_ratio' in capital_curve_copy.columns:
+        stock_ratio = capital_curve_copy['stock_ratio'].fillna(0)
+        stock_value = capital_curve_copy['capital'] * stock_ratio
+        cash_value = capital_curve_copy['capital'] * (1 - stock_ratio)
+        total_value = capital_curve_copy['capital']
+    else:
+        stock_value = capital_curve_copy['capital'].copy()
+        cash_value = pd.Series([0] * len(capital_curve_copy), index=capital_curve_copy.index)
+        total_value = capital_curve_copy['capital']
+    
+    # 闲置现金（左侧Y轴，折线）
+    fig.add_trace(
+        go.Scatter(
+            x=capital_curve_copy['date'],
+            y=cash_value,
+            mode='lines',
+            name='闲置现金',
+            line=dict(color='#2ca02c', width=1.5),
+            hovertemplate='日期: %{x}<br>闲置现金: %{y:,.0f}<extra></extra>'
+        ),
+        row=4, col=1,
+        secondary_y=False
+    )
+    # 股票市值（右侧Y轴，柱状）
+    fig.add_trace(
+        go.Bar(
+            x=capital_curve_copy['date'],
+            y=stock_value,
+            name='股票市值',
+            marker=dict(color='#1f77b4', opacity=0.7),
+            hovertemplate='日期: %{x}<br>股票市值: %{y:,.0f}<extra></extra>'
+        ),
+        row=4, col=1,
+        secondary_y=True
+    )
+    # 账户净值（右侧Y轴，折线）
+    fig.add_trace(
+        go.Scatter(
+            x=capital_curve_copy['date'],
+            y=total_value,
+            mode='lines',
+            name='账户净值',
+            line=dict(color='#d62728', width=1.5),
+            hovertemplate='日期: %{x}<br>账户净值: %{y:,.0f}<extra></extra>'
+        ),
+        row=4, col=1,
+        secondary_y=True
+    )
 
 
     # 更新布局
@@ -357,13 +474,13 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
             text='策略资金曲线分析',
             font=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=18)
         ),
-        height=1200,
+        height=1400,
         showlegend=True,
         hovermode='x unified',  # 使用x unified模式，显示所有子图在同一X轴位置的Y轴值
         font=dict(
             family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif'
         ),
-        margin=dict(l=60, r=30, t=60, b=60)
+        margin=dict(l=60, r=60, t=60, b=60)
     )
 
     # 更新x轴
@@ -402,8 +519,16 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
         tickfont=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=10)
     )
     fig.update_yaxes(
-        title_text="基准收益率(%)", 
+        title_text="闲置现金(左)",
         row=4, col=1,
+        secondary_y=False,
+        title_font=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=12),
+        tickfont=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=10)
+    )
+    fig.update_yaxes(
+        title_text="股票/净值(右)",
+        row=4, col=1,
+        secondary_y=True,
         title_font=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=12),
         tickfont=dict(family='SimHei, Microsoft YaHei, Arial Unicode MS, sans-serif', size=10)
     )

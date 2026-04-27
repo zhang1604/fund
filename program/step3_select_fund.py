@@ -6,6 +6,7 @@ from typing import Any
 import pandas as pd
 import numpy as np
 import os
+import logging
 from datetime import datetime, timedelta
 from tqdm import tqdm
 
@@ -284,6 +285,127 @@ def delete_pre_filter(fund_data, pre_filter_factors):
     
     # print(f"前置过滤完成，剩余基金数量 {len(filtered_data)}，剔除基金数量 {removed_count}")
     return filtered_data
+
+def calculate_shares_with_min_limit(selected_symbols, fund_data, date, total_capital, min_shares=100, enable_min_shares=True):
+    """
+    根据A股真实交易规则计算实际持仓（严格100股取整）
+    
+    规则：
+    1. 每只标的独立计算，理论可买数量向下取整至100的整数倍
+    2. 不允许持有0~99零散股
+    3. 剩余资金保留为现金，不跨标的合并凑手
+    4. 返回详细计算过程
+    
+    Parameters:
+    selected_symbols (list): 选中的股票代码列表
+    fund_data (dict): 基金数据字典
+    date: 调仓日期
+    total_capital (float): 可用资金（总资金）
+    min_shares (int): 最小交易单位（默认100股=1手）
+    enable_min_shares (bool): 是否启用最小持仓股数限制（保留兼容，始终按100股取整）
+    
+    Returns:
+    tuple: (holdings_dict, actual_capital_used, removed_symbols, rebalance_detail)
+        - holdings_dict: {symbol: {'shares': 股数, 'value': 占用资金, 'price': 买入价, 'weight': 权重}}
+        - actual_capital_used: 实际占用的资金
+        - removed_symbols: 因资金不足被移除的股票列表
+        - rebalance_detail: 调仓计算过程详情
+    """
+    holdings_dict = {}
+    removed_symbols = []
+    prices = {}
+    rebalance_detail = {
+        'total_capital': total_capital,
+        'stocks': []
+    }
+    
+    for symbol in selected_symbols:
+        if symbol in fund_data:
+            df = fund_data[symbol]
+            df_filtered = df[df['date'] <= date]
+            if not df_filtered.empty and 'close' in df_filtered.columns:
+                latest_price = df_filtered['close'].iloc[-1]
+                if not pd.isna(latest_price) and latest_price > 0:
+                    prices[symbol] = latest_price
+                    continue
+        removed_symbols.append(symbol)
+        rebalance_detail['stocks'].append({
+            'symbol': symbol, 'status': '无数据', 'price': None,
+            'theoretical_shares': None, 'actual_shares': None,
+            'cost': None, 'cash_remainder': None
+        })
+    
+    valid_symbols = [s for s in selected_symbols if s in prices]
+    
+    if not valid_symbols:
+        return {}, 0, selected_symbols, rebalance_detail
+    
+    remaining_capital = total_capital
+    iteration_count = 0
+    max_iterations = 10
+    
+    while iteration_count < max_iterations:
+        iteration_count += 1
+        symbols_to_remove = []
+        
+        num_valid = len(valid_symbols)
+        if num_valid == 0:
+            break
+        
+        capital_per_stock = remaining_capital / num_valid
+        
+        for symbol in valid_symbols:
+            price = prices[symbol]
+            theoretical_shares = capital_per_stock / price
+            actual_shares = int(theoretical_shares)
+            actual_shares = (actual_shares // min_shares) * min_shares
+            
+            if actual_shares < min_shares:
+                symbols_to_remove.append(symbol)
+                rebalance_detail['stocks'].append({
+                    'symbol': symbol, 'status': '资金不足', 'price': price,
+                    'theoretical_shares': theoretical_shares,
+                    'actual_shares': 0, 'cost': 0,
+                    'cash_remainder': 0
+                })
+            else:
+                cost = actual_shares * price
+                cash_remainder = capital_per_stock - cost
+                holdings_dict[symbol] = {
+                    'shares': actual_shares,
+                    'value': cost,
+                    'price': price,
+                    'weight': cost / total_capital
+                }
+                rebalance_detail['stocks'].append({
+                    'symbol': symbol, 'status': '买入', 'price': price,
+                    'theoretical_shares': theoretical_shares,
+                    'actual_shares': actual_shares, 'cost': cost,
+                    'cash_remainder': cash_remainder
+                })
+        
+        if not symbols_to_remove:
+            break
+        
+        for symbol in symbols_to_remove:
+            valid_symbols.remove(symbol)
+            removed_symbols.append(symbol)
+            if symbol in holdings_dict:
+                del holdings_dict[symbol]
+        
+        actual_used = sum(h['value'] for h in holdings_dict.values())
+        remaining_capital = total_capital - actual_used
+    
+    total_weight = sum(h['weight'] for h in holdings_dict.values())
+    if total_weight > 0:
+        for symbol in holdings_dict:
+            holdings_dict[symbol]['weight'] = holdings_dict[symbol]['value'] / sum(h['value'] for h in holdings_dict.values())
+    
+    actual_capital_used = sum(h['value'] for h in holdings_dict.values())
+    rebalance_detail['actual_capital_used'] = actual_capital_used
+    rebalance_detail['idle_cash'] = total_capital - actual_capital_used
+    
+    return holdings_dict, actual_capital_used, removed_symbols, rebalance_detail
 
 def aggregate_factors(fund_data, screening_factors):
     """
@@ -590,6 +712,27 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     fund_path = config.data_config.get('fund_path')
     fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
     fund_data = load_from_hdf(fund_data_file)
+    
+    # 设置日志记录器
+    log_dir = os.path.join(fund_path, '..', '回测结果', 'logs')
+    os.makedirs(log_dir, exist_ok=True)
+    log_file = os.path.join(log_dir, f'rebalance_log_{datetime.now().strftime("%Y%m%d_%H%M%S")}.txt')
+    
+    logger = logging.getLogger(f'rebalance_{offset}')
+    logger.setLevel(logging.INFO)
+    logger.handlers = []
+    
+    fh = logging.FileHandler(log_file, encoding='utf-8')
+    fh.setLevel(logging.INFO)
+    ch = logging.StreamHandler()
+    ch.setLevel(logging.INFO)
+    
+    formatter = logging.Formatter('%(message)s')
+    fh.setFormatter(formatter)
+    ch.setFormatter(formatter)
+    
+    logger.addHandler(fh)
+    logger.addHandler(ch)
 
     if not fund_data:
         print("❌ 未能加载基金数据，无法进行回测")
@@ -614,8 +757,9 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     # 初始化结果列表
     capital_curve = []
     holdings_list = []  # 记录每日持仓信息
-    current_holdings = {}  # 当前持仓 {symbol: weight}
+    current_holdings = {}  # 当前持仓 {symbol: {'shares': N, 'buy_price': P}}
     current_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 100000  # 初始资金
+    cash = current_capital  # 闲置现金
     last_rebalance_info = None  # 记录最后一次调仓信息
     
     # 跟踪当前调仓周期的天数
@@ -632,206 +776,239 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     screening_factors = config.factor_config.get('screening_factors', [])
     max_holding = config.max_holding_count if hasattr(config, 'max_holding_count') else 10
     reallocate_funds = config.reallocate_funds if hasattr(config, 'reallocate_funds') else True
+    min_shares = config.min_shares if hasattr(config, 'min_shares') else 100
+    enable_min_shares = config.enable_min_shares if hasattr(config, 'enable_min_shares') else False
+    keep_holding_on_empty = config.keep_holding_on_empty if hasattr(config, 'keep_holding_on_empty') else True
     
     print(f"🧮 配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")
     print(f"⚙️ 资金重新分配开启 {reallocate_funds}")
+    print(f"⚙️ A股交易规则: 最低{min_shares}股/手，向下取整，闲置现金独立核算")
+    print(f"⚙️ 选不出基金时: {'继续持有旧仓' if keep_holding_on_empty else '空仓转现金'}")
     
     # 循环处理每个交易日
     for date in tqdm(sorted_dates, desc="回测进度"):
-        is_rebalance_day = False  # 标记是否是调仓日
-        old_holdings = current_holdings.copy() if current_holdings else {}  # 记录调仓前的持仓
+        is_rebalance_day = False
+        old_holdings = current_holdings.copy() if current_holdings else {}
         
         # 检查是否到达调仓日
         if date == next_rebalance_date:
             is_rebalance_day = True
-            # 调仓日，重置持仓天数
             current_period_days = 0
-            # print(f"\n{date}: 开始重新选择基金...")
             
-            # 获取截至前一交易日的数据（使用前一交易日收盘价进行决策）
             filtered_fund_data = {}
             for symbol, df in fund_data.items():
-                # 只保留前一交易日及之前的数据（不包含当天）
                 df_filtered = df[df['date'] < date].copy()
                 if not df_filtered.empty:
                     filtered_fund_data[symbol] = df_filtered
             
-            # print(f"{date}: 截至前一交易日，有 {len(filtered_fund_data)} 只基金有数据")
-            
-            # ===步骤1: 前置过滤===
-            filtered_data = delete_pre_filter(filtered_fund_data, pre_filter_factors)
-            # print(f"{date}: 前置过滤后剩余基金数量 {len(filtered_data)}")
-            
-            # 标记是否需要跳过调仓
             skip_rebalance = False
             
-            if len(filtered_data) == 0:
-                # print(f"{date}: 前置过滤后没有基金，跳过本次调仓，但保留当前持仓")
+            if len(filtered_fund_data) == 0:
                 skip_rebalance = True
             else:
-                # ===步骤2: 因子排序选股===
-                score_df = aggregate_factors(filtered_data, screening_factors)
-                # print(f"{date}: 聚合因子后基金数量 {len(score_df)}")
+                # ===步骤1: 前置过滤===
+                filtered_data = delete_pre_filter(filtered_fund_data, pre_filter_factors)
                 
-                if len(score_df) == 0:
-                    # print(f"{date}: 聚合因子后没有基金，跳过本次调仓，但保留当前持仓")
+                if len(filtered_data) == 0:
                     skip_rebalance = True
                 else:
-                    # 选取排名靠前的基金（不超过最大持仓数量）
-                    selected_funds = score_df.head(max_holding)
-                    # print(f"{date}: 选中基金数量: {len(selected_funds)}")
-                    # print(f"{date}: 选中基金列表: {selected_funds['symbol'].tolist()}")
+                    # ===步骤2: 因子排序选股===
+                    score_df = aggregate_factors(filtered_data, screening_factors)
                     
-                    # ===步骤3: 后置过滤===
-                    # 记录过滤前的状态
-                    selected_count_before = len(selected_funds)
-                    total_weight_before = sum([1.0 / max_holding] * selected_count_before)
-                    
-                    # 执行后置过滤
-                    filtered_selected = delete_post_filtering(selected_funds, filtered_data, post_filter_factors)
-                    # print(f"{date}: 后置过滤前基金数量 {selected_count_before}")
-                    # print(f"{date}: 后置过滤后基金数量 {len(filtered_selected)}")
-                    
-                    if len(filtered_selected) == 0:
-                        # print(f"{date}: 后置过滤后没有基金，跳过本次调仓，但保留当前持仓")
+                    if len(score_df) == 0:
                         skip_rebalance = True
                     else:
-                        # ===步骤4: 计算持仓权重===
-                        # 计算选中基金的权重
+                        # 选取排名靠前的基金（不超过最大持仓数量）
+                        selected_funds = score_df.head(max_holding)
+                        
+                        selected_count_before = len(selected_funds)
+                        
+                        # ===步骤3: 后置过滤===
+                        filtered_selected = delete_post_filtering(selected_funds, filtered_data, post_filter_factors)
+                    
+                    if len(filtered_selected) == 0:
+                        skip_rebalance = True
+                    else:
                         selected_symbols = filtered_selected['symbol'].tolist()
-                        num_selected = len(selected_symbols)
                         
-                        if reallocate_funds:
-                            # 启用资金重新分配：平均分配给所有选中的基金（满仓模式）
-                            weight = 1.0 / num_selected
-                            # print(f"{date}: 启用资金重新分配（满仓），每个基金权重 {weight:.4f}")
+                        min_shares = config.min_shares if hasattr(config, 'min_shares') else 100
+                        enable_min_shares = config.enable_min_shares if hasattr(config, 'enable_min_shares') else True
+                        
+                        # === A股真实交易规则调仓 ===
+                        # 步骤1: 卖出旧持仓，回收现金（按当日收盘价）
+                        sell_proceeds = 0
+                        for symbol, h in old_holdings.items():
+                            if symbol in fund_data:
+                                df = fund_data[symbol]
+                                sell_price = None
+                                df_date = df[df['date'] == date]
+                                if not df_date.empty and 'close' in df_date.columns:
+                                    sell_price = df_date['close'].iloc[0]
+                                if sell_price is None or pd.isna(sell_price) or sell_price <= 0:
+                                    df_before = df[df['date'] <= date]
+                                    if not df_before.empty and 'close' in df_before.columns:
+                                        sell_price = df_before['close'].iloc[-1]
+                                if sell_price is not None and not pd.isna(sell_price) and sell_price > 0:
+                                    sell_proceeds += h['shares'] * sell_price
+                        
+                        # 扣除卖出手续费
+                        c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
+                        sell_fee = sell_proceeds * c_rate
+                        sell_proceeds_after_fee = sell_proceeds - sell_fee
+                        
+                        # 可用总资金 = 旧持仓卖出回收 + 原有闲置现金
+                        available_capital = cash + sell_proceeds_after_fee
+                        
+                        # 步骤2: 用可用资金买入新持仓（严格100股取整）
+                        # 买入价使用当日收盘价，与卖出价和市值计算价保持一致
+                        # 选股决策仍基于前一日数据，不存在未来函数
+                        
+                        # 预留买入手续费空间
+                        capital_for_stocks = available_capital / (1 + c_rate)
+                        
+                        holdings_info, actual_capital_used, removed_symbols, rebalance_detail = calculate_shares_with_min_limit(
+                            selected_symbols=selected_symbols,
+                            fund_data=fund_data,
+                            date=date,
+                            total_capital=capital_for_stocks,
+                            min_shares=min_shares,
+                            enable_min_shares=enable_min_shares
+                        )
+                        
+                        # 买入手续费 = 实际占用资金 × 手续费率
+                        buy_fee = actual_capital_used * c_rate
+                        
+                        if removed_symbols:
+                            logger.info(f"{date}: 因资金不足移除 {len(removed_symbols)} 只: {removed_symbols}")
+                        
+                        if not holdings_info:
+                            logger.info(f"{date}: 资金不足无法买入，全部持有现金")
+                            skip_rebalance = True
                         else:
-                            # 不启用资金重新分配：保持原权重（部分仓位模式）
-                            weight = 1.0 / max_holding
-                            # print(f"{date}: 不启用资金重新分配（部分仓位），每个基金权重: {weight:.4f}")
-                        
-                        # 更新当前持仓
-                        current_holdings = {symbol: weight for symbol in selected_symbols}
-                        
-                        # print(f"{date}: 更新持仓，持仓基金数量 {len(current_holdings)}")
-                        
-                        # 记录最后一次调仓信息，用于后续发送通知
-                        last_rebalance_info = {
-                            'date': date,
-                            'selected_funds_list': [],
-                            'current_capital': current_capital
-                        }
-                        
-                        for symbol in selected_symbols:
-                            fund_name = filtered_selected[filtered_selected['symbol'] == symbol]['name'].values[0] if not filtered_selected[filtered_selected['symbol'] == symbol].empty else symbol
-                            last_rebalance_info['selected_funds_list'].append({
-                                'symbol': symbol,
-                                'name': fund_name,
-                                'weight': weight
-                            })
+                            # 更新持仓（存储实际股数和买入价）
+                            current_holdings = {}
+                            for symbol, info in holdings_info.items():
+                                current_holdings[symbol] = {
+                                    'shares': info['shares'],
+                                    'buy_price': info['price']
+                                }
+                            
+                            # 更新现金 = 可用资金 - 实际占用资金 - 买入手续费
+                            cash = available_capital - actual_capital_used - buy_fee
+                            
+                            # 记录调仓计算过程到日志
+                            logger.info(f"")
+                            logger.info(f"📅 {date} 调仓计算过程:")
+                            logger.info(f"  可用资金: {available_capital:,.2f} (闲置现金 {cash + actual_capital_used + buy_fee - sell_proceeds_after_fee:,.2f} + 卖出回收 {sell_proceeds_after_fee:,.2f})")
+                            for stock_detail in rebalance_detail['stocks']:
+                                if stock_detail['status'] == '买入':
+                                    logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
+                                elif stock_detail['status'] == '资金不足':
+                                    logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
+                            logger.info(f"  占用资金: {actual_capital_used:,.2f} | 买入手续费: {buy_fee:,.2f} | 剩余现金: {cash:,.2f}")
+                            logger.info(f"  账户总净值: {actual_capital_used + cash:,.2f}")
+                            
+                            last_rebalance_info = {
+                                'date': date,
+                                'selected_funds_list': [],
+                                'current_capital': actual_capital_used + cash,
+                                'actual_capital_used': actual_capital_used,
+                                'idle_cash': cash,
+                                'holdings_detail': holdings_info,
+                                'rebalance_detail': rebalance_detail
+                            }
+                            
+                            for symbol, info in holdings_info.items():
+                                fund_name = filtered_selected[filtered_selected['symbol'] == symbol]['name'].values[0] if not filtered_selected[filtered_selected['symbol'] == symbol].empty else symbol
+                                last_rebalance_info['selected_funds_list'].append({
+                                    'symbol': symbol,
+                                    'name': fund_name,
+                                    'shares': info.get('shares'),
+                                    'value': info.get('value'),
+                                    'price': info.get('price'),
+                                    'weight': info['weight']
+                                })
             
             # 计算下一个调仓日
             if skip_rebalance:
-                current_date_idx = sorted_dates.index(date)
-                if current_date_idx + rebalance_days < len(sorted_dates):
-                    next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
-            else:
-                current_date_idx = sorted_dates.index(date)
-                if current_date_idx + rebalance_days < len(sorted_dates):
-                    next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
-                    # print(f"{date}: 下一个调仓日: {next_rebalance_date}")
-                else:
-                    next_rebalance_date = None
-                    # print(f"{date}: 已到达最后一个交易日")
-        
-        # 计算当日收益
-        if current_holdings or is_rebalance_day:
-            portfolio_return = 0
-            
-            if is_rebalance_day and old_holdings:
-                old_symbols = set(old_holdings.keys())
-                new_symbols = set(current_holdings.keys())
-                holdings_unchanged = (old_symbols == new_symbols)
-
-                if holdings_unchanged and old_holdings == current_holdings:
-                    daily_returns = []
-                    for symbol, weight in current_holdings.items():
+                if not keep_holding_on_empty and old_holdings:
+                    # 空仓模式：卖出所有旧持仓，转为现金
+                    sell_proceeds = 0
+                    for symbol, h in old_holdings.items():
                         if symbol in fund_data:
                             df = fund_data[symbol]
+                            sell_price = None
                             df_date = df[df['date'] == date]
-                            if not df_date.empty and 'daily_change' in df.columns:
-                                daily_change = df_date['daily_change'].iloc[0]
-                                if not pd.isna(daily_change):
-                                    daily_returns.append(daily_change * weight)
+                            if not df_date.empty and 'close' in df_date.columns:
+                                sell_price = df_date['close'].iloc[0]
+                            if sell_price is None or pd.isna(sell_price) or sell_price <= 0:
+                                df_before = df[df['date'] <= date]
+                                if not df_before.empty and 'close' in df_before.columns:
+                                    sell_price = df_before['close'].iloc[-1]
+                            if sell_price is not None and not pd.isna(sell_price) and sell_price > 0:
+                                sell_proceeds += h['shares'] * sell_price
                     
-                    if daily_returns:
-                        portfolio_return = sum(daily_returns)
-                    else:
-                        print(f"{date}:⚠️ 调仓日但持仓未变化，无法计算收益率，默认收益率为0")
-                else:
                     c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
-
-                    overnight_return = 0
-                    if old_holdings:
-                        for symbol, weight in old_holdings.items():
-                            if symbol in fund_data:
-                                df = fund_data[symbol]
-                                df_date = df[df['date'] == date]
-                                if not df_date.empty and 'overnight_return' in df.columns:
-                                    ret = df_date['overnight_return'].iloc[0]
-                                    if not pd.isna(ret):
-                                        overnight_return += ret * weight
-
-                    capital_after_sell = current_capital * (1 + overnight_return)
-                    sell_fee = capital_after_sell * c_rate
-                    capital_after_sell_fee = capital_after_sell - sell_fee
-
-                    buy_fee = capital_after_sell_fee * c_rate
-                    capital_after_buy_fee = capital_after_sell_fee - buy_fee
-
-                    intraday_return = 0
-                    if current_holdings:
-                        for symbol, weight in current_holdings.items():
-                            if symbol in fund_data:
-                                df = fund_data[symbol]
-                                df_date = df[df['date'] == date]
-                                if not df_date.empty and 'intraday_return' in df.columns:
-                                    ret = df_date['intraday_return'].iloc[0]
-                                    if not pd.isna(ret):
-                                        intraday_return += ret * weight
-
-                    capital_end = capital_after_buy_fee * (1 + intraday_return)
-                    portfolio_return = (capital_end / current_capital) - 1
+                    sell_fee = sell_proceeds * c_rate
+                    cash = cash + sell_proceeds - sell_fee
+                    current_holdings = {}
+                    logger.info(f"{date}: 选不出基金，空仓卖出所有持仓，回收 {sell_proceeds - sell_fee:,.2f}，现金 {cash:,.2f}")
+                else:
+                    logger.info(f"{date}: 选不出基金，继续持有旧仓")
+                
+                current_date_idx = sorted_dates.index(date)
+                if current_date_idx + rebalance_days < len(sorted_dates):
+                    next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
             else:
-                daily_returns = []
-                for symbol, weight in current_holdings.items():
-                    if symbol in fund_data:
-                        df = fund_data[symbol]
-                        df_date = df[df['date'] == date]
-                        if not df_date.empty and 'daily_change' in df.columns:
-                            daily_change = df_date['daily_change'].iloc[0]
-                            if not pd.isna(daily_change):
-                                daily_returns.append(daily_change * weight)
-
-                if daily_returns:
-                    portfolio_return = sum(daily_returns)
-
+                current_date_idx = sorted_dates.index(date)
+                if current_date_idx + rebalance_days < len(sorted_dates):
+                    next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
+                else:
+                    next_rebalance_date = None
+        
+        # 计算当日资产（按收盘价计算市值）
+        if current_holdings or is_rebalance_day:
+            stock_market_value = 0
+            holdings_market_values = {}
             
-            # 更新资金
-            current_capital = current_capital * (1 + portfolio_return)
+            for symbol, h in current_holdings.items():
+                if symbol in fund_data:
+                    df = fund_data[symbol]
+                    df_date = df[df['date'] == date]
+                    if not df_date.empty and 'close' in df_date.columns:
+                        close_price = df_date['close'].iloc[0]
+                        if not pd.isna(close_price) and close_price > 0:
+                            mv = h['shares'] * close_price
+                            stock_market_value += mv
+                            holdings_market_values[symbol] = mv
+                    else:
+                        # 当日无数据，使用最近的历史收盘价
+                        df_before = df[df['date'] <= date]
+                        if not df_before.empty and 'close' in df_before.columns:
+                            last_close = df_before['close'].iloc[-1]
+                            if not pd.isna(last_close) and last_close > 0:
+                                mv = h['shares'] * last_close
+                                stock_market_value += mv
+                                holdings_market_values[symbol] = mv
             
-            # 总是记录资金曲线，确保调仓日数据不会缺失
+            total_net_value = stock_market_value + cash
+            prev_capital = current_capital
+            current_capital = total_net_value
+            portfolio_return = (total_net_value / prev_capital - 1) if prev_capital > 0 else 0
+            
             capital_curve.append({
                 'date': date,
-                'capital': current_capital,
+                'capital': total_net_value,
                 'daily_return': portfolio_return,
                 'holdings': list(current_holdings.keys()),
+                'stock_market_value': stock_market_value,
+                'cash': cash,
+                'holdings_market_values': holdings_market_values,
                 'current_period_days': current_period_days,
                 'total_period_days': rebalance_days,
                 'is_rebalance_day': is_rebalance_day
             })
         else:
-            # 如果没有持仓且不是调仓日，跳过记录
             print(f"{date}:⚠️ 非调仓日且没有持仓，跳过记录")
         
         # 递增当前持仓天数（在记录后递增，确保调仓日记录为0）
@@ -915,7 +1092,6 @@ def select_funds(config, offset_list=None, notifier=None):
         if len(offset_list) == 1:
             capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier)
         else:
-            # 多个offset，循环计算
             capital_df_list = []
             for offset in offset_list:
                 print(f"\n{'='*80}")
@@ -926,13 +1102,46 @@ def select_funds(config, offset_list=None, notifier=None):
                 capital_df_offset['offset'] = offset
                 capital_df_list.append(capital_df_offset)
                 
-                # 更新last_rebalance_info为最后一个offset的调仓信息
                 last_rebalance_info = offset_last_rebalance
                 
                 print(f"✅ Offset {offset} 完成")
             
-            # 合并所有offset的结果
-            capital_df = pd.concat(capital_df_list, ignore_index=True)
+            valid_dfs = [df for df in capital_df_list if not df.empty and 'daily_return' in df.columns and 'date' in df.columns]
+            if valid_dfs:
+                merged_returns_list = []
+                for df in valid_dfs:
+                    df_copy = df[['date', 'daily_return']].copy()
+                    df_copy['date'] = pd.to_datetime(df_copy['date'])
+                    df_copy = df_copy.set_index('date')
+                    df_copy.columns = [f'daily_return_offset{df["offset"].iloc[0]}']
+                    merged_returns_list.append(df_copy)
+                
+                merged_df = merged_returns_list[0]
+                for i in range(1, len(merged_returns_list)):
+                    merged_df = merged_df.join(merged_returns_list[i], how='outer')
+                
+                return_cols = [c for c in merged_df.columns if c.startswith('daily_return_offset')]
+                merged_df['daily_return'] = merged_df[return_cols].mean(axis=1)
+                merged_df = merged_df.sort_index()
+                
+                initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 100000
+                merged_df['capital'] = initial_capital * (1 + merged_df['daily_return']).cumprod()
+                merged_df['cumulative_return'] = (merged_df['capital'] / initial_capital - 1) * 100
+                merged_df['date'] = merged_df.index
+                merged_df = merged_df.reset_index(drop=True)
+                
+                rebalance_days = config.holding_period
+                merged_df['current_period_days'] = 0
+                merged_df['total_period_days'] = rebalance_days
+                merged_df['is_rebalance_day'] = False
+                merged_df['holdings'] = [[] for _ in range(len(merged_df))]
+                merged_df['stock_market_value'] = merged_df['capital']
+                merged_df['cash'] = 0.0
+                merged_df['holdings_market_values'] = [{} for _ in range(len(merged_df))]
+                
+                capital_df = merged_df[['date', 'capital', 'daily_return', 'cumulative_return', 'holdings', 'stock_market_value', 'cash', 'holdings_market_values', 'current_period_days', 'total_period_days', 'is_rebalance_day']].copy()
+            else:
+                capital_df = pd.DataFrame()
         
         # 保存结果
         if not capital_df.empty:
@@ -958,20 +1167,23 @@ def select_funds(config, offset_list=None, notifier=None):
         holdings_list = []
         for idx, row in capital_df.iterrows():
             holdings = row['holdings']
+            holdings_mv = row.get('holdings_market_values', {})
             if isinstance(holdings, list) and len(holdings) > 0:
-                for i, fund_code in enumerate(holdings):
-                    # 从fund_data中获取基金名称
-                    fund_name = fund_code  # 默认使用基金代码
+                for fund_code in holdings:
+                    fund_name = fund_code
                     if fund_code in fund_data:
                         df = fund_data[fund_code]
                         if 'name' in df.columns and not df.empty:
                             fund_name = df['name'].iloc[-1]
                     
+                    market_value = holdings_mv.get(fund_code, 0) if isinstance(holdings_mv, dict) else 0
+                    
                     holdings_list.append({
                         'date': row['date'],
                         'fund_code': fund_code,
                         'fund_name': fund_name,
-                        'weight': 1.0 / len(holdings)
+                        'market_value': market_value,
+                        'weight': market_value / row['stock_market_value'] if row.get('stock_market_value', 0) > 0 else 0
                     })
         
         if holdings_list:
@@ -984,5 +1196,6 @@ def select_funds(config, offset_list=None, notifier=None):
         'holdings': holdings_df,
         'benchmark_data1': benchmark_data1,
         'benchmark_data2': benchmark_data2,
-        'last_rebalance_date': last_rebalance_info['date'] if last_rebalance_info else None
+        'last_rebalance_date': last_rebalance_info['date'] if last_rebalance_info else None,
+        'last_rebalance_info': last_rebalance_info
     }

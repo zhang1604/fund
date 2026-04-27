@@ -16,13 +16,12 @@ import importlib.util
 
 os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
-TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+TEST_MODE = False  # False: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 10  # 测试模式下的基金数量
 
 CONFIG_FILES = [
-    'strategy.ER_BearishCompositeSingle_MAAMT',
-    'strategy.config_ADX_RSI_ATR',
-    'strategy.config_Vr_CciBiasRatioStd_Ema7Slope',
+    'strategy.Ichimoku_CciBiasDiff_ATR',
+    'strategy.ATR_SVWapBias_Trend_score2',
 ]
 
 def get_all_config_files():
