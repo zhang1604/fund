@@ -63,7 +63,7 @@ holding_config = {
 
 backtest_time_config = {
     'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
-    'end_date': '2095-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
+    'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
 
 # ====================================================================================================
