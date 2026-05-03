@@ -18,9 +18,8 @@
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('Ichimoku', 23, 'pct:<30', False),  # 保留收盘价排名前50%的数据
-    # ('TurnoverRate', 67, 'pct:<60', False),  # 保留收盘价排名前50%的数据
-    # ('ATR', 29, 'pct:<30', True),  # 保留收盘价排名前50%的数据
-    # ('Trend_score2', False, 20, 0.5),
+    # ('MA_Alignment', 20, 'pct:<30', True),  # 保留收盘价排名前50%的数据
+    ('MA_Alignment', 20, 'pct:<30', False),  # 保留收盘价排名前50%的数据
 
 ]
 
@@ -34,6 +33,8 @@ screening_factors = [
     # ('9_SharpeMomentum', False, 20, 0.5),
     # ('ADX', False, 20, 1),
     # ('AO', False, (20, 34), 1),
+        ('AO', False, 15, 1),
+
     # ('ATR', False, 20, 0.5),
     # ('AdxMinus', False, 14, 0.5),
     # ('AdxPlus', False, 14, 0.5),
@@ -73,7 +74,7 @@ screening_factors = [
     # ('Dmom', False, 20, 0.5),
     # ('Drawdown', True, 20, 0.5),
     # ('DownTimeRatio', False, 30, 0.5),
-    # ('ER', False, 20, 0.5),
+    # ('ER', False, 15, 1),
     # ('Ema7Slope', False, 7, 0.5),
     # ('GainLossRatio', False, 30, 0.5),
     # ('Hdd', False, 20, 0.5),
@@ -141,7 +142,7 @@ screening_factors = [
     # ('Vr', False, 20, 0.5),
     # ('Week_High', False, 20, 0.5),
     # ('WeightedFrequency', False, 20, 0.5),
-    ('Z-CCI_EMA', False, 6, 1),
+    # ('Z-CCI_EMA', False, 6, 1),
     # ('ZfAbsMean', False, 20, 0.5),
     # ('Zfstd', False, 20, 0.5),
     # ('alpha_9', False, 20, 0.5),
