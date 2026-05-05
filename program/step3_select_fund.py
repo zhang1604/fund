@@ -696,7 +696,7 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
     # print(f"后置过滤完成，剩余基金数量 {len(filtered_df)}")
     return filtered_df
 
-def calculate_capital_growth(config, offset=0, notifier=None):
+def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     """
     根据选定的基金和调仓周期，计算资金曲线
     在每个调仓日重新选择基金
@@ -705,6 +705,7 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     config (module): 配置信息模块
     offset (int): 调仓起始偏移天数
     notifier (WeChatNotifier): 企业微信通知器（可选）
+    alarm_mode (bool): 是否为告警模式（True:只记录最新调仓, False:记录所有历史调仓）
 
     Returns:
     tuple: (pd.DataFrame: 资金曲线数据, dict: 最后一次调仓信息)
@@ -714,15 +715,18 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     fund_data = load_from_hdf(fund_data_file)
     
     # 设置日志记录器
-    log_dir = os.path.join(fund_path, '..', '回测结果', 'logs')
+    log_dir = os.path.join(fund_path, '..', '..', 'data', 'logs')
     os.makedirs(log_dir, exist_ok=True)
-    log_file = os.path.join(log_dir, f'rebalance_log_{datetime.now().strftime("%Y%m%d_%H%M%S")}.txt')
+    
+    strategy_name = getattr(config, 'backtest_name', 'default')
+    safe_name = ''.join(c for c in strategy_name if c.isalnum() or c in ('_', '-', '（', '）'))
+    log_file = os.path.join(log_dir, f'{safe_name}.log')
     
     logger = logging.getLogger(f'rebalance_{offset}')
     logger.setLevel(logging.INFO)
     logger.handlers = []
     
-    fh = logging.FileHandler(log_file, encoding='utf-8')
+    fh = logging.FileHandler(log_file, mode='a', encoding='utf-8')
     fh.setLevel(logging.INFO)
     ch = logging.StreamHandler()
     ch.setLevel(logging.INFO)
@@ -733,6 +737,11 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     
     logger.addHandler(fh)
     logger.addHandler(ch)
+    
+    logger.info(f"\n{'='*60}")
+    logger.info(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    logger.info(f"策略: {strategy_name}")
+    logger.info(f"{'='*60}")
 
     if not fund_data:
         print("❌ 未能加载基金数据，无法进行回测")
@@ -896,18 +905,6 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                             # 更新现金 = 可用资金 - 实际占用资金 - 买入手续费
                             cash = available_capital - actual_capital_used - buy_fee
                             
-                            # 记录调仓计算过程到日志
-                            logger.info(f"")
-                            logger.info(f"📅 {date} 调仓计算过程:")
-                            logger.info(f"  可用资金: {available_capital:,.2f} (闲置现金 {cash + actual_capital_used + buy_fee - sell_proceeds_after_fee:,.2f} + 卖出回收 {sell_proceeds_after_fee:,.2f})")
-                            for stock_detail in rebalance_detail['stocks']:
-                                if stock_detail['status'] == '买入':
-                                    logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
-                                elif stock_detail['status'] == '资金不足':
-                                    logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
-                            logger.info(f"  占用资金: {actual_capital_used:,.2f} | 买入手续费: {buy_fee:,.2f} | 剩余现金: {cash:,.2f}")
-                            logger.info(f"  账户总净值: {actual_capital_used + cash:,.2f}")
-                            
                             last_rebalance_info = {
                                 'date': date,
                                 'selected_funds_list': [],
@@ -915,7 +912,10 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                                 'actual_capital_used': actual_capital_used,
                                 'idle_cash': cash,
                                 'holdings_detail': holdings_info,
-                                'rebalance_detail': rebalance_detail
+                                'rebalance_detail': rebalance_detail,
+                                'available_capital': available_capital,
+                                'sell_proceeds': sell_proceeds_after_fee,
+                                'buy_fee': buy_fee
                             }
                             
                             for symbol, info in holdings_info.items():
@@ -928,11 +928,22 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                                     'price': info.get('price'),
                                     'weight': info['weight']
                                 })
+                            
+                            if not alarm_mode:
+                                logger.info(f"")
+                                logger.info(f"📅 {date} 调仓计算过程:")
+                                logger.info(f"  可用资金: {available_capital:,.2f} (闲置现金 {cash + actual_capital_used + buy_fee - sell_proceeds_after_fee:,.2f} + 卖出回收 {sell_proceeds_after_fee:,.2f})")
+                                for stock_detail in rebalance_detail['stocks']:
+                                    if stock_detail['status'] == '买入':
+                                        logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
+                                    elif stock_detail['status'] == '资金不足':
+                                        logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
+                                logger.info(f"  占用资金: {actual_capital_used:,.2f} | 买入手续费: {buy_fee:,.2f} | 剩余现金: {cash:,.2f}")
+                                logger.info(f"  账户总净值: {actual_capital_used + cash:,.2f}")
             
             # 计算下一个调仓日
             if skip_rebalance:
                 if not keep_holding_on_empty and old_holdings:
-                    # 空仓模式：卖出所有旧持仓，转为现金
                     sell_proceeds = 0
                     for symbol, h in old_holdings.items():
                         if symbol in fund_data:
@@ -952,9 +963,6 @@ def calculate_capital_growth(config, offset=0, notifier=None):
                     sell_fee = sell_proceeds * c_rate
                     cash = cash + sell_proceeds - sell_fee
                     current_holdings = {}
-                    logger.info(f"{date}: 选不出基金，空仓卖出所有持仓，回收 {sell_proceeds - sell_fee:,.2f}，现金 {cash:,.2f}")
-                else:
-                    logger.info(f"{date}: 选不出基金，继续持有旧仓")
                 
                 current_date_idx = sorted_dates.index(date)
                 if current_date_idx + rebalance_days < len(sorted_dates):
@@ -1018,13 +1026,57 @@ def calculate_capital_growth(config, offset=0, notifier=None):
     capital_df = pd.DataFrame(capital_curve)
     
     if not capital_df.empty:
-        # 计算累计收益率
         capital_df['cumulative_return'] = (capital_df['capital'] / config.initial_usdt - 1) * 100
         print(f"\n✅ 回测完成，最终资金 {current_capital:.2f}")
         print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
     else:
         print("❌ 回测完成，但没有生成资金曲线数据")
     
+    if last_rebalance_info:
+        logger.info(f"")
+        logger.info(f"📅 最新调仓记录 ({last_rebalance_info['date']}):")
+        logger.info(f"  可用资金: {last_rebalance_info['available_capital']:,.2f}")
+        for stock_detail in last_rebalance_info['rebalance_detail']['stocks']:
+            if stock_detail['status'] == '买入':
+                logger.info(f"  {stock_detail['symbol']}: 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
+            elif stock_detail['status'] == '资金不足':
+                logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
+        logger.info(f"  占用资金: {last_rebalance_info['actual_capital_used']:,.2f} | 买入手续费: {last_rebalance_info['buy_fee']:,.2f} | 剩余现金: {last_rebalance_info['idle_cash']:,.2f}")
+        logger.info(f"  账户总净值: {last_rebalance_info['current_capital']:,.2f}")
+        logger.info(f"  持仓基金: {', '.join([f['symbol'] for f in last_rebalance_info['selected_funds_list']])}")
+    
+    if not capital_df.empty:
+        initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 10000
+        final_capital = capital_df['capital'].iloc[-1]
+        cumulative_return = (final_capital / initial_capital - 1) * 100
+        
+        peak = capital_df['capital'].cummax()
+        drawdown = (capital_df['capital'] - peak) / peak
+        max_drawdown = drawdown.min() * 100
+        
+        returns = capital_df['daily_return'].dropna()
+        annual_return = cumulative_return * 252 / len(capital_df) if len(capital_df) > 0 else 0
+        annual_volatility = returns.std() * (252 ** 0.5) * 100 if len(returns) > 0 else 0
+        sharpe_ratio = annual_return / annual_volatility if annual_volatility > 0 else 0
+        
+        winning_periods = len(returns[returns > 0])
+        losing_periods = len(returns[returns < 0])
+        win_rate = (winning_periods / len(returns)) * 100 if len(returns) > 0 else 0
+        
+        avg_return = returns.mean() * 100 if len(returns) > 0 else 0
+        avg_win = returns[returns > 0].mean() * 100 if winning_periods > 0 else 0
+        avg_loss = returns[returns < 0].mean() * 100 if losing_periods > 0 else 0
+        profit_loss_ratio = abs(avg_win / avg_loss) if avg_loss != 0 else 0
+        
+        logger.info(f"")
+        logger.info(f"📊 绩效统计:")
+        logger.info(f"  累计收益率: {cumulative_return:.2f}%")
+        logger.info(f"  年化收益率: {annual_return:.2f}%")
+        logger.info(f"  最大回撤: {abs(max_drawdown):.2f}%")
+        logger.info(f"  夏普比率: {sharpe_ratio:.2f}")
+        logger.info(f"  胜率: {win_rate:.2f}% ({winning_periods}胜/{losing_periods}负)")
+        logger.info(f"  盈亏比: {profit_loss_ratio:.2f}")
+        logger.info(f"  交易天数: {len(capital_df)}")
     
     return capital_df, last_rebalance_info
 
@@ -1053,7 +1105,7 @@ def save_results(capital_df, output_path='data/回测结果'):
     
     return filepath
 
-def select_funds(config, offset_list=None, notifier=None):
+def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
     """
     选择基金主函数（兼容backtest.py的调用接口）
 
@@ -1061,6 +1113,7 @@ def select_funds(config, offset_list=None, notifier=None):
     config (module): 配置信息模块
     offset_list (list): 调仓起始偏移天数列表，如果为None则使用config.offset_list
     notifier (WeChatNotifier): 企业微信通知器（可选）
+    alarm_mode (bool): 是否为告警模式（True:只记录最新调仓, False:记录所有历史调仓）
 
     Returns:
     dict: 包含资金增长率、持仓信息和基准数据的字典
@@ -1088,9 +1141,8 @@ def select_funds(config, offset_list=None, notifier=None):
         # 初始化last_rebalance_info
         last_rebalance_info = None
         
-        # 如果只有一个offset，直接计算
         if len(offset_list) == 1:
-            capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier)
+            capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier, alarm_mode=alarm_mode)
         else:
             capital_df_list = []
             for offset in offset_list:
@@ -1098,7 +1150,7 @@ def select_funds(config, offset_list=None, notifier=None):
                 print(f"开始处理Offset {offset}")
                 print(f"{'='*80}")
                 
-                capital_df_offset, offset_last_rebalance = calculate_capital_growth(config, offset=offset, notifier=notifier)
+                capital_df_offset, offset_last_rebalance = calculate_capital_growth(config, offset=offset, notifier=notifier, alarm_mode=alarm_mode)
                 capital_df_offset['offset'] = offset
                 capital_df_list.append(capital_df_offset)
                 

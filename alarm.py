@@ -3,6 +3,7 @@ Alarm 主程序
 每天定时获取数据、计算选基、发送通知
 """
 
+from re import T
 import warnings
 import os
 import pandas as pd
@@ -17,11 +18,11 @@ import importlib.util
 os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
 TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
-TEST_FUND_COUNT = 10  # 测试模式下的基金数量
+TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [
-    'strategy.Ichimoku_CciBiasDiff_ATR',
-    'strategy.ATR_SVWapBias_Trend_score2',
+    'strategy.SVWapBias_CciBiasDiff_ATR',
+    'strategy.ATR_AO_NATR_Pct',
 ]
 
 def get_all_config_files():
@@ -86,7 +87,7 @@ def run_alarm(config_module, config_name):
         fund_data_with_factors = calc_factors(config_module)
 
         print('步骤4: 选基并计算资金曲线...')
-        selection_results = select_funds(config_module, notifier=notifier)
+        selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True)
 
         if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
             capital_growth = selection_results["capital_growth"]
@@ -168,13 +169,6 @@ def run_all_alarms():
     set_test_mode()
     get_fund_in_data_main()
 
-    print("\n" + "-" * 60)
-    print("步骤2: 准备数据... (每个策略独立准备)")
-    print("-" * 60)
-    for config_name, config_module in all_config_modules:
-        print(f"\n为策略 {config_name} 准备数据...")
-        prepare_data(config_module)
-
     for i, (config_name, config_module) in enumerate(all_config_modules):
         print(f"\n{'=' * 60}")
         print(f"处理策略 {i+1}/{len(all_config_modules)}: {config_name}")
@@ -184,11 +178,14 @@ def run_all_alarms():
             webhook_url = config_module.notification_config.get('webhook_url', '')
             notifier = WeChatNotifier(webhook_url)
 
-            print("\n步骤3: 计算因子...")
+            print("\n步骤2: 准备数据...")
+            prepare_data(config_module)
+
+            print("步骤3: 计算因子...")
             calc_factors(config_module)
 
             print("步骤4: 选基并计算资金曲线...")
-            selection_results = select_funds(config_module, notifier=notifier)
+            selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True)
 
             if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
                 capital_growth = selection_results["capital_growth"]

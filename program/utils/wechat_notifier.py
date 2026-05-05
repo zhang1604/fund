@@ -238,17 +238,39 @@ class WeChatNotifier:
                     last_rebalance_str = str(last_rebalance_date)
 
                 if capital_curve is not None and not capital_curve.empty and 'current_period_days' in capital_curve.columns and 'total_period_days' in capital_curve.columns:
-                    days_since_rebalance = int(capital_curve['current_period_days'].iloc[-1])
                     total_period_days = int(capital_curve['total_period_days'].iloc[-1])
-                    days_until_rebalance = max(0, total_period_days - days_since_rebalance)
+                    last_data_date = pd.Timestamp(capital_curve['date'].iloc[-1])
+                    last_rebalance_ts = pd.Timestamp(last_rebalance_date)
+                    today = pd.Timestamp(datetime.now().date())
+
+                    if last_data_date >= today:
+                        days_since_rebalance = int(capital_curve['current_period_days'].iloc[-1])
+                    else:
+                        trading_dates = set()
+                        for symbol, df in fund_data.items():
+                            if 'date' in df.columns:
+                                trading_dates.update(df['date'].tolist())
+                        trading_dates = sorted(trading_dates)
+                        days_since_rebalance = len([d for d in trading_dates if last_rebalance_ts < pd.Timestamp(d) <= today])
+                        days_since_rebalance = days_since_rebalance % total_period_days if days_since_rebalance >= total_period_days else days_since_rebalance
                 else:
+                    total_period_days = holding_period
                     try:
-                        last_rebalance_dt = pd.Timestamp(last_rebalance_date).to_pydatetime()
-                        days_since_rebalance = (datetime.now() - last_rebalance_dt).days
+                        last_rebalance_ts = pd.Timestamp(last_rebalance_date)
+                        today = pd.Timestamp(datetime.now().date())
+                        trading_dates = set()
+                        for symbol, df in fund_data.items():
+                            if 'date' in df.columns:
+                                trading_dates.update(df['date'].tolist())
+                        trading_dates = sorted(trading_dates)
+                        days_since_rebalance = len([d for d in trading_dates if last_rebalance_ts < pd.Timestamp(d) <= today])
                     except:
                         days_since_rebalance = 0
-                    days_until_rebalance = max(0, holding_period - days_since_rebalance)
-                    total_period_days = holding_period
+
+                days_until_rebalance = max(0, total_period_days - days_since_rebalance)
+
+                data_date_str = last_data_date.strftime('%Y-%m-%d') if 'last_data_date' in dir() and last_data_date else last_rebalance_str
+                data_stale = 'last_data_date' in dir() and last_data_date and last_data_date < today
 
                 content += f"""
 ---
@@ -259,6 +281,7 @@ class WeChatNotifier:
 - **已持仓天数**: {days_since_rebalance} 个交易日
 - **持仓周期**: {total_period_days} 个交易日
 - **距下次调仓**: {days_until_rebalance} 个交易日
+- **数据截止日期**: {data_date_str}{" ⚠️ 数据可能未更新" if data_stale else ""}
 """
 
                 progress = min(100, days_since_rebalance / total_period_days * 100)
@@ -474,18 +497,40 @@ class WeChatNotifier:
                 else:
                     last_rebalance_str = str(last_rebalance_date)
 
+                total_period_days = holding_period
+
+                last_rebalance_ts = pd.Timestamp(last_rebalance_date)
+                today = pd.Timestamp(datetime.now().date())
+
                 if capital_growth is not None and not capital_growth.empty and 'current_period_days' in capital_growth.columns and 'total_period_days' in capital_growth.columns:
-                    days_since_rebalance = int(capital_growth['current_period_days'].iloc[-1])
                     total_period_days = int(capital_growth['total_period_days'].iloc[-1])
-                    days_until_rebalance = max(0, total_period_days - days_since_rebalance)
+                    last_data_date = pd.Timestamp(capital_growth['date'].iloc[-1])
+
+                    if last_data_date >= today:
+                        days_since_rebalance = int(capital_growth['current_period_days'].iloc[-1])
+                    else:
+                        trading_dates = set()
+                        for symbol, df in fund_data.items():
+                            if 'date' in df.columns:
+                                trading_dates.update(df['date'].tolist())
+                        trading_dates = sorted(trading_dates)
+                        days_since_rebalance = len([d for d in trading_dates if last_rebalance_ts < pd.Timestamp(d) <= today])
+                        days_since_rebalance = days_since_rebalance % total_period_days if days_since_rebalance >= total_period_days else days_since_rebalance
                 else:
                     try:
-                        last_rebalance_dt = pd.Timestamp(last_rebalance_date).to_pydatetime()
-                        days_since_rebalance = (datetime.now() - last_rebalance_dt).days
+                        trading_dates = set()
+                        for symbol, df in fund_data.items():
+                            if 'date' in df.columns:
+                                trading_dates.update(df['date'].tolist())
+                        trading_dates = sorted(trading_dates)
+                        days_since_rebalance = len([d for d in trading_dates if last_rebalance_ts < pd.Timestamp(d) <= today])
                     except:
                         days_since_rebalance = 0
-                    days_until_rebalance = max(0, holding_period - days_since_rebalance)
-                    total_period_days = holding_period
+
+                days_until_rebalance = max(0, total_period_days - days_since_rebalance)
+
+                data_date_str = last_data_date.strftime('%Y-%m-%d') if 'last_data_date' in dir() and last_data_date else last_rebalance_str
+                data_stale = 'last_data_date' in dir() and last_data_date and last_data_date < today
 
                 content += f"""
 ---
@@ -496,6 +541,7 @@ class WeChatNotifier:
 - **已持仓天数**: {days_since_rebalance} 个交易日
 - **持仓周期**: {total_period_days} 个交易日
 - **距下次调仓**: {days_until_rebalance} 个交易日
+- **数据截止日期**: {data_date_str}{" ⚠️ 数据可能未更新" if data_stale else ""}
 """
 
                 progress = min(100, days_since_rebalance / total_period_days * 100)

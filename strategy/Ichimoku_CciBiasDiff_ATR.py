@@ -26,7 +26,7 @@ pre_filter_factors = [
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
 
-    ('CciBiasDiff', False, 24    , 1),
+    ('CciBiasDiff', False, 24, 1),
    
 ]
 
