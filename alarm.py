@@ -17,7 +17,7 @@ import importlib.util
 
 os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
-TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [

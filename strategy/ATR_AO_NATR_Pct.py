@@ -17,6 +17,8 @@ ATR_AO_NATR_Pct_7.59
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
+    ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
+
 ]
 
 # 筛选因子配置
@@ -25,8 +27,8 @@ pre_filter_factors = [
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-
-    ('AO', False, 12 , 1),
+     ('AO', False, (6,50), 1),
+    # ('AO', False, 12 , 1),
    
 ]
 
