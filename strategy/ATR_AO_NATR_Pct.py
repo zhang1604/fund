@@ -27,8 +27,8 @@ pre_filter_factors = [
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-     ('AO', False, (6,50), 1),
-    # ('AO', False, 12 , 1),
+    #  ('AO', False, (6,50), 1),
+    ('AO', False, 15 , 1),
    
 ]
 

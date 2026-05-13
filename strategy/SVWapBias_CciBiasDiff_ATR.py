@@ -29,6 +29,8 @@ screening_factors = [
 
 post_filter_factors = [
     ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
+    ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
+
 ]
 
 # 因子配置字典

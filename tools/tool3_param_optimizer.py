@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 import warnings
 
+from pandas.core.missing import F
+
 warnings.filterwarnings('ignore')
 
 # 添加项目根目录到Python路径
@@ -24,15 +26,65 @@ matplotlib.rcParams['axes.unicode_minus'] = False
 
 # 导入必要的模块
 import config
+from program.step2_calculate_factors import calc_factors
 from program.step3_select_fund import load_from_hdf, calculate_capital_growth
 from program.step4_simulate_performance import evaluate_strategy_detailed
 
+# ====================================================================================================
+# 优化参数配置
+# ====================================================================================================
+
+# 1. 优化持仓周期
+OPT_HOLDING_PERIOD = False
+HOLDING_PERIOD_RANGE = range(3, 20, 1)
+
+# 2. 优化最大持仓数量
+OPT_MAX_HOLDING_COUNT = False
+MAX_HOLDING_COUNT_RANGE = range(3, 11, 1)
+
+# 3. 优化资金重新分配
+OPT_REALLOCATE_FUNDS = False
+
+# 4. 优化偏移天数
+OPT_OFFSET_LIST = True
+OFFSET_RANGE = range(0, 10, 1)
+
+# 5. 优化前置过滤因子
+OPT_PRE_FILTER = False
+PRE_FILTER_CONFIG = {
+    'factor_name': 'Vr',
+    'param_range': [20],
+    'rule_range': ['pct:<10', 'pct:<30', 'pct:<40', 'pct:<50', 'pct:<60', 'pct:<70', 'pct:<80'],
+    'keep_condition_range': [False]
+}
+
+# 6. 优化筛选因子
+OPT_SCREENING_FACTOR = False
+SCREENING_FACTOR_CONFIG = {
+    'factor_name': 'PctChange',
+    'param_range': [1, 3, 5, 10],
+    'weight_range': [0.1, 0.2, 0.3, 0.5, 0.8]
+}
+
+# 7. 优化后置过滤因子
+OPT_POST_FILTER = False
+POST_FILTER_CONFIG = {
+    'factor_name': 'Bias',
+    'param_range': [35],
+    'rule_range': ['rank:<3', 'rank:<4', 'rank:<6', 'rank:<7', 'rank:<8'],
+    'keep_condition_range': [False]
+}
+
+# ====================================================================================================
+
 # 创建输出目录
 program_name = 'test'
-output_dir = f'data\参数调优结果\{program_name}'  
+output_dir = f'data\参数调优结果\{program_name}'
 os.makedirs(output_dir, exist_ok=True)
 
-    
+# ====================================================================================================
+
+
 class ParameterOptimizer:
     """参数优化器"""
     
@@ -50,7 +102,8 @@ class ParameterOptimizer:
     
     def load_fund_data(self):
         """加载基金数据（从step3计算好的因子数据）"""
-        fund_data_file = 'data/cache/fund_data_with_factors.h5'
+        fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
         print(f"正在加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
         print(f"成功加载 {len(self.fund_data)} 只基金的数据")
@@ -66,16 +119,27 @@ class ParameterOptimizer:
             pass
         
         temp_config = TempConfig()
-        
+
         # 复制基础配置的所有属性
         temp_config.holding_period = self.base_config.holding_period
         temp_config.max_holding_count = self.base_config.max_holding_count
         temp_config.reallocate_funds = self.base_config.reallocate_funds
-        temp_config.offset_list = self.base_config.offset_list
-        temp_config.factor_config = self.base_config.factor_config.copy()
+        temp_config.offset_list = self.base_config.offset_list.copy() if hasattr(self.base_config, 'offset_list') else [0]
+        temp_config.factor_config = {
+            'screening_factors': self.base_config.factor_config.get('screening_factors', []).copy(),
+            'pre_filter_factors': self.base_config.factor_config.get('pre_filter_factors', []).copy(),
+            'post_filter_factors': self.base_config.factor_config.get('post_filter_factors', []).copy(),
+        }
         temp_config.initial_usdt = self.base_config.initial_usdt
         temp_config.spot_c_rate = self.base_config.spot_c_rate
-        
+        temp_config.fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        temp_config.data_config = getattr(self.base_config, 'data_config', {'fund_path': temp_config.fund_path})
+        temp_config.backtest_time_config = getattr(self.base_config, 'backtest_time_config', {})
+        temp_config.min_shares = getattr(self.base_config, 'min_shares', 100)
+        temp_config.enable_min_shares = getattr(self.base_config, 'enable_min_shares', True)
+        temp_config.keep_holding_on_empty = getattr(self.base_config, 'keep_holding_on_empty', True)
+        temp_config.backtest_name = getattr(self.base_config, 'backtest_name', '参数优化')
+
         return temp_config
     
     def run_backtest(self, config_params):
@@ -1091,47 +1155,51 @@ def main():
     print("="*80)
     print("参数迭代搜索程序")
     print("="*80)
-    
+
     # 创建优化器
     optimizer = ParameterOptimizer(config)
-    
+
     # 1. 优化持仓周期
-    # holding_period_range = range(1, 20, 1)
-    # optimizer.optimize_holding_period(holding_period_range)
-    
-    # # 2. 优化最大持仓数量
-    max_holding_count_range = range(1, 11, 1)
-    optimizer.optimize_max_holding_count(max_holding_count_range)
-    
-    # # 3. 优化资金重新分配
-    # optimizer.optimize_reallocate_funds()
-    
-    # # 4. 优化偏移天数
-    # offset_range = range(0, 3, 1)
-    # optimizer.optimize_offset_list(offset_range)
-    
-    # # 5. 优化前置过滤因子
-    # optimizer.optimize_pre_filter_factor(
-    #     factor_name='Vr',
-    #     param_range=[20],
-    #     rule_range=['pct:<10', 'pct:<30', 'pct:<40', 'pct:<50', 'pct:<60', 'pct:<70', 'pct:<80'],
-    #     keep_condition_range=[False]
-    # )
-    
-    # # 6. 优化筛选因子
-    # optimizer.optimize_screening_factor(
-    #     factor_name='PctChange',
-    #     param_range=[1, 3, 5, 10],
-    #     weight_range=[0.1, 0.2, 0.3, 0.5, 0.8]
-    # )
-    
-    # # 7. 优化后置过滤因子
-    # optimizer.optimize_post_filter_factor(
-    #     factor_name='Bias',
-    #     param_range=[35],
-    #     rule_range=['rank:<3', 'rank:<4', 'rank:<6', 'rank:<7', 'rank:<8'],
-    #     keep_condition_range=[False]
-    # )
+    if OPT_HOLDING_PERIOD:
+        optimizer.optimize_holding_period(HOLDING_PERIOD_RANGE)
+
+    # 2. 优化最大持仓数量
+    if OPT_MAX_HOLDING_COUNT:
+        optimizer.optimize_max_holding_count(MAX_HOLDING_COUNT_RANGE)
+
+    # 3. 优化资金重新分配
+    if OPT_REALLOCATE_FUNDS:
+        optimizer.optimize_reallocate_funds()
+
+    # 4. 优化偏移天数
+    if OPT_OFFSET_LIST:
+        optimizer.optimize_offset_list(OFFSET_RANGE)
+
+    # 5. 优化前置过滤因子
+    if OPT_PRE_FILTER:
+        optimizer.optimize_pre_filter_factor(
+            factor_name=PRE_FILTER_CONFIG['factor_name'],
+            param_range=PRE_FILTER_CONFIG['param_range'],
+            rule_range=PRE_FILTER_CONFIG['rule_range'],
+            keep_condition_range=PRE_FILTER_CONFIG['keep_condition_range']
+        )
+
+    # 6. 优化筛选因子
+    if OPT_SCREENING_FACTOR:
+        optimizer.optimize_screening_factor(
+            factor_name=SCREENING_FACTOR_CONFIG['factor_name'],
+            param_range=SCREENING_FACTOR_CONFIG['param_range'],
+            weight_range=SCREENING_FACTOR_CONFIG['weight_range']
+        )
+
+    # 7. 优化后置过滤因子
+    if OPT_POST_FILTER:
+        optimizer.optimize_post_filter_factor(
+            factor_name=POST_FILTER_CONFIG['factor_name'],
+            param_range=POST_FILTER_CONFIG['param_range'],
+            rule_range=POST_FILTER_CONFIG['rule_range'],
+            keep_condition_range=POST_FILTER_CONFIG['keep_condition_range']
+        )
     
     # 保存结果
     print("\n" + "="*80)

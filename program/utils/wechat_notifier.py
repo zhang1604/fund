@@ -208,11 +208,10 @@ class WeChatNotifier:
 - **累计收益率**: {cumulative_return:.2f}%
 """
 
-                if len(capital_curve) >= 2:
-                    prev_capital = capital_curve['capital'].iloc[-2]
-                    if prev_capital > 0:
-                        daily_change = (current_capital - prev_capital) / prev_capital * 100
-                        content += f"- **前日涨跌幅**: {daily_change:.2f}%\n"
+                if len(capital_curve) >= 2 and 'daily_return' in capital_curve.columns:
+                    last_daily_return = capital_curve['daily_return'].iloc[-1]
+                    if not pd.isna(last_daily_return):
+                        content += f"- **前日涨跌幅**: {last_daily_return * 100:.2f}%\n"
 
                 if len(capital_curve) >= 5:
                     weekly_change = capital_curve['capital'].iloc[-1] / capital_curve['capital'].iloc[-min(5, len(capital_curve))] - 1 if len(capital_curve) >= 5 else 0
@@ -568,11 +567,10 @@ class WeChatNotifier:
 - **累计收益率**: {cumulative_return:.2f}%
 """
 
-                    if len(capital_growth) >= 2:
-                        prev_capital = capital_growth['capital'].iloc[-2]
-                        if prev_capital > 0:
-                            daily_change = (current_capital - prev_capital) / prev_capital * 100
-                            content += f"- **前日涨跌幅**: {daily_change:.2f}%\n"
+                    if len(capital_growth) >= 2 and 'daily_return' in capital_growth.columns:
+                        last_daily_return = capital_growth['daily_return'].iloc[-1]
+                        if not pd.isna(last_daily_return):
+                            content += f"- **前日涨跌幅**: {last_daily_return * 100:.2f}%\n"
 
                     start_date = getattr(config, 'start_date', None)
                     if start_date:
