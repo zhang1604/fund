@@ -589,11 +589,11 @@ if __name__ == '__main__':
         # ---- 推荐排序筛选因子 ----
         screening_factor_names = [
             # === 趋势/动量类（推荐） ===
-            # 'ER',                          # 效率比率，0~1，降序
-            # 'PctChange',                   # n日涨跌幅，降序
-            # 'PctChangeMax',                # n日最大单日涨幅，降序
-            # 'MaSlope',                     # 均线斜率，降序
-            # 'MACDDif',                     # MACD差值，降序
+            'ER',                          # 效率比率，0~1，降序
+            'PctChange',                   # n日涨跌幅，降序
+            'PctChangeMax',                # n日最大单日涨幅，降序
+            'MaSlope',                     # 均线斜率，降序
+            'MACDDif',                     # MACD差值，降序
             'AO',                          # 动量震荡，降序
             'Rsi',                         # RSI，0~100，降序
             'Cmo',                         # CMO动量，-100~100，降序

@@ -18,8 +18,8 @@
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
-    ('SVWapBias', 21, 'pct:<70', False),  # 保留收盘价排名前50%的数据
-    # ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
+    # ('SVWapBias', 21, 'pct:<70', False),  # 保留收盘价排名前50%的数据
+    ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
     # ('UpTimeRatio', 20, 'pct:<30', False),  # 保留收盘价排名前50%的数据
 
 ]
@@ -60,14 +60,14 @@ screening_factors = [
     # ('SVWapBias', False, 12, 1),
 
     # ('CciBiasRatioStd', True, 20, 1),
-    ('CciBiasDiff', False, 24    , 1),
+    # ('CciBiasDiff', False, 24    , 1),
     # ('BearishCompositeSingle', False, 20 , 1),
 
     # ('CciBiasRatio', False, 30, 1),
     # ('CciBiasRatioStd', True, 20, 1),
     # ('Cci_v3', False, 14, 0.5),
     # ('Cci_v4', False, 14, 0.5),
-    # ('Cci_v5', False, 15, 1),
+    ('Cci_v5', False, 12, 1.3),
     # ('CirculatingMcap', False, 20, 0.5),
     # ('ClosePctChangeMax', False, 30, 0.5),
     # ('Cmo', False, 20, 0.5),
@@ -108,7 +108,7 @@ screening_factors = [
     # ('QuoteVolumeVar', False, 20, 0.5),
     # ('Rejection_Max', False, 20, 0.5),
     # ('ResidualVolatility', True, 20, 0.5),
-    # ('Rsi', False, 14, 1),
+    ('Rsi', False, 20, 0.4),
 
 
     # ('SVWapBias', False, 20, 1),
@@ -168,8 +168,8 @@ post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
     # ('NATR_Pct', 20, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
-    ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
-    ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
+    # ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
+    # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
     # ('Alpha006', 20, 'pct:<30', True),  # 保留收盘价排名前50%的数据
     # ('TrendConfirm', 20, 'rank:<=8', False),  # 保留收盘价排名前50%的数据
     # ('Trend_score2', 24, 'pct:<30', True),  # 保留收盘价排名前50%的数据
@@ -188,13 +188,13 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 10,  # 持仓周期（天数）
-    'max_holding_count': 6,  # 最大持仓基金数量
+    'holding_period': 13,  # 持仓周期（天数）
+    'max_holding_count': 10,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [8],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
-    'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
+    'keep_holding_on_empty': True,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
 }
 
 # ====================================================================================================
@@ -202,7 +202,7 @@ holding_config = {
 # ====================================================================================================
 
 backtest_time_config = {
-    'start_date': '2021-01-13',  # 回测开始时间，与data_config.start_date保持一致以确保基准曲线从同一起点开始
+    'start_date': '2021-01-01',  # 回测开始时间，与data_config.start_date保持一致以确保基准曲线从同一起点开始
     'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
 
@@ -224,7 +224,7 @@ data_config = {
     'black_list': [],  # 基金交易拉黑名单，step1中data_wrangling中过滤
 
     # 注意计算数量，不然会倒置清洗数据后，没有基金数据
-    'min_kline_num': 250 * 5,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
+    'min_kline_num': 250 * 1,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
 }
 
 # ====================================================================================================

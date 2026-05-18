@@ -711,7 +711,12 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     tuple: (pd.DataFrame: 资金曲线数据, dict: 最后一次调仓信息)
     """
     fund_path = config.data_config.get('fund_path')
-    fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+    if config.data_config.get('use_bayesian_cache', False):
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
+        if not os.path.exists(fund_data_file):
+            fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+    else:
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
     fund_data = load_from_hdf(fund_data_file)
     
     # 设置日志记录器

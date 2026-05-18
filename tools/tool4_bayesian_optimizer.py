@@ -1,0 +1,763 @@
+"""
+贝叶斯优化参数搜索程序
+使用 Optuna 框架对多参数进行联合优化，找出最优参数组合
+
+与 tool3（逐个参数单独优化）不同，本工具同时优化多个参数，
+考虑参数之间的交互作用，通过贝叶斯优化智能搜索最优组合。
+
+核心特性：
+1. 优化前自动预计算搜索空间内所有可能的因子参数
+2. 多参数联合优化，考虑参数交互作用
+3. 支持基础参数（持仓周期、持仓数量、偏移天数）+ 因子参数联合搜索
+
+安装依赖: pip install optuna plotly
+"""
+
+import pandas as pd
+import numpy as np
+import os
+import sys
+import importlib
+from datetime import datetime
+from pathlib import Path
+from tqdm import tqdm
+import warnings
+
+warnings.filterwarnings('ignore')
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import config
+from program.step2_calculate_factors import factor_calculation, pre_filter, post_filtering
+from program.step3_select_fund import load_from_hdf, calculate_capital_growth
+from program.step4_simulate_performance import evaluate_strategy_detailed
+
+try:
+    import optuna
+    from optuna.samplers import TPESampler
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+except ImportError:
+    print("缺少 optuna 库，请先安装: pip install optuna")
+    sys.exit(1)
+
+# ====================================================================================================
+# 优化参数配置
+# ====================================================================================================
+
+PROGRAM_NAME = 'bayesian_test'
+OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+N_TRIALS = 600  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+# ====================================================================================================
+# 搜索空间配置
+# 开启的参数会参与联合优化，关闭的参数使用 config.py 中的默认值
+# ====================================================================================================
+
+SEARCH_SPACE = {
+    'holding_period': {
+        'enable': True,
+        'type': 'int',
+        'low': 3,
+        'high': 30,
+        'step': 1,
+    },
+    'max_holding_count': {
+        'enable': True,
+        'type': 'int',
+        'low': 2,
+        'high': 10,
+        'step': 1,
+    },
+    'offset': {
+        'enable': True,
+        'type': 'int',
+        'low': 0,
+        'high': 10,
+        'step': 1,
+    },
+    'reallocate_funds': {
+        'enable': False,
+        'type': 'categorical',
+        'choices': [True, False],
+    },
+    'keep_holding_on_empty': {
+        'enable': False,
+        'type': 'categorical',
+        'choices': [True, False],
+    },
+}
+
+
+# ====================================================================================================
+# 筛选因子搜索空间
+# 格式: {因子名称: param_range}
+# enable 默认 False，ascending_choices 和 weight_range 使用默认值
+# enable=True 时覆盖 config.py 中同名因子，特殊情况可单独设置
+# ====================================================================================================
+
+DEFAULT_SF_ENABLE = True
+DEFAULT_SF_ASCENDING_CHOICES = [False, True]
+DEFAULT_SF_WEIGHT_RANGE = (0.1, 2.0)
+
+SCREENING_FACTOR_SPACE = {
+    # === 趋势/动量类 ===
+    'ER': (5, 50),
+    'PctChange': (5, 60),
+    'PctChangeMax': (5, 60),
+    'MaSlope': (10, 60),
+    'MACDDif': (5, 40),
+    'AO': (5, 30),
+    'Rsi': (5, 30),
+    'Cmo': (10, 30),
+    'Ichimoku': (20, 60),
+    'TMV': (10, 40),
+    'Trend_score': (10, 60),
+    'Trend_score2': (10, 60),
+    'Ema7Slope': (5, 30),
+    '9_SharpeMomentum': (5, 30),
+    'GainLossRatio': (5, 30),
+    'Alpha101': (10, 40),
+    'BOP': (10, 30),
+    'MarketVolumeGrowth': (5, 30),
+    'SVWapBias': (10, 40),
+    'VWapBias_Optimized': (10, 40),
+    'roc': (5, 30),
+    '多头止盈': (5, 30),
+
+    # === 超买超卖类 ===
+    'KdjJ': (5, 30),
+    'Cci': (10, 40),
+    'Cci_EMA': (10, 40),
+    'CciBiasDiff': (10, 40),
+    'CciBiasRatio': (10, 40),
+    'Cci_v3': (5, 50),
+    'Cci_v4': (5, 50),
+    'Cci_v5': (5, 50),
+    'Z-CCI_EMA': (10, 40),
+    'BearishComposite': (10, 40),
+    'BearishCompositeSingle': (10, 40),
+    'Dmom': (10, 40),
+    'Hdd': (10, 40),
+    'Kdj': (5, 30),
+
+    # === 趋势强度/波动类 ===
+    'ADX': (10, 40),
+    'AdxPlus': (10, 40),
+    'AdxVolWaves': (10, 40),
+    'ATR': (10, 40),
+    'AtrCloseRatio': (10, 40),
+    'NATR_Pct': (10, 40),
+    'Boll': (10, 40),
+    'Bolling_v1': (10, 40),
+    'BOLL_Width': (10, 40),
+    'Bias': (10, 40),
+    'BiasSma': (10, 40),
+
+    # === 成交量/流动性类 ===
+    'Alpha006': (10, 40),
+    'Amv': (10, 40),
+    'QuoteVolumeMeanQ': (10, 40),
+    'VolumeUP': (10, 40),
+    'Volume_RS': (10, 40),
+    'UpRatio': (10, 40),
+    'UpTimeRatio': (10, 40),
+    'UpVolRatio': (10, 40),
+    'TurnoverRate': (10, 40),
+    'BreakoutPct': (10, 40),
+
+    # === 辅助/复合类 ===
+    'MAAMT': (10, 60),
+    'MA_Alignment': (10, 60),
+    'NatGator': (10, 40),
+    'PctMax': (10, 40),
+    'PSY': (10, 40),
+    'Rejection_Max': (5, 30),
+    'VAB_Peak': (5, 30),
+    'MaxDrawdown': (10, 40),
+    'Drawdown': (10, 40),
+    'ResidualVolatility': (10, 40),
+}
+
+# ====================================================================================================
+# 前置过滤因子搜索空间
+# 格式: {因子名称: {参数列表, 规则选项, keep_condition选项}}
+# enable=True 时覆盖 config.py 中同名因子，enable=False 时跳过
+# ====================================================================================================
+
+# ====================================================================================================
+# 前置过滤因子搜索空间
+# 格式: {因子名称: {参数列表, 规则选项, keep_condition选项}}
+# enable=True 时覆盖 config.py 中同名因子，enable=False 时跳过
+# ====================================================================================================
+
+PRE_FILTER_SPACE = {
+    # # === 风险过滤类 ===
+    # 'MaxDrawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'Drawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'ResidualVolatility': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'NATR_Pct': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'AtrCloseRatio': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'Rejection_Max': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==1', 'val:==0'],
+    #     'keep_condition_choices': [False],
+    # },
+
+    # # === 空头信号过滤类 ===
+    # 'BearishCompositeSingle': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'BearishComposite': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [False],
+    # },
+
+    # # === 狂热逃顶过滤 ===
+    # 'VAB_Peak': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==1', 'val:==0'],
+    #     'keep_condition_choices': [False],
+    # },
+}
+
+# ====================================================================================================
+# 后置过滤因子搜索空间
+# ====================================================================================================
+
+POST_FILTER_SPACE = {
+    # === 波动性过滤类 ===
+    # 'CciBiasRatioStd': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:>20 & <80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'ILLIQ': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'TurnoverRate': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:>20 & <80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'VAB_Peak': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==0'],
+    #     'keep_condition_choices': [True],
+    # },
+}
+
+# ====================================================================================================
+# 优化目标配置
+# ====================================================================================================
+
+OPTIMIZATION_TARGET = 'sharpe_ratio'
+OPTIMIZATION_DIRECTION = 'maximize'
+
+
+class BayesianOptimizer:
+    """贝叶斯参数优化器"""
+
+    def __init__(self, base_config):
+        self.base_config = base_config
+        self.fund_data = None
+        self.trial_results = []
+        self.study = None
+        self._load_fund_data()
+
+    def _load_fund_data(self):
+        fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+        print(f"正在加载基金数据: {fund_data_file}")
+        self.fund_data = load_from_hdf(fund_data_file)
+        print(f"成功加载 {len(self.fund_data)} 只基金的数据")
+
+    def _precalculate_factors(self):
+        """预计算搜索空间内所有可能的因子参数，避免回测时因子列缺失"""
+        print("\n" + "=" * 80)
+        print("预计算搜索空间内的因子参数")
+        print("=" * 80)
+
+        factors_to_calc = []
+
+        for factor_name, space in SCREENING_FACTOR_SPACE.items():
+            if isinstance(space, tuple):
+                param_range = space
+            elif space.get('enable', DEFAULT_SF_ENABLE):
+                param_range = space.get('param_range', (10, 40))
+            else:
+                continue
+            param_low, param_high = param_range
+            factors_to_calc.append(('screening', factor_name, list(range(param_low, param_high + 1))))
+
+        for factor_name, space in PRE_FILTER_SPACE.items():
+            if space.get('enable', False):
+                factors_to_calc.append(('pre_filter', factor_name, space['param_choices']))
+
+        for factor_name, space in POST_FILTER_SPACE.items():
+            if space.get('enable', False):
+                factors_to_calc.append(('post_filter', factor_name, space['param_choices']))
+
+        if not factors_to_calc:
+            print("没有需要预计算的因子")
+            return
+
+        for factor_type, factor_name, param_list in factors_to_calc:
+            print(f"  {factor_name}: 强制重新计算 {len(param_list)} 个参数 {param_list}")
+
+            try:
+                factor_module = importlib.import_module(f'factors.{factor_name}')
+                signal_func = getattr(factor_module, 'signal')
+            except Exception as e:
+                print(f"  ❌ 无法导入因子模块 {factor_name}: {e}")
+                continue
+
+            for symbol, df in tqdm(self.fund_data.items(), desc=f"计算因子 {factor_name}", unit="只"):
+                for param in param_list:
+                    col_name = f'{factor_name}_{param}'
+                    try:
+                        df = signal_func(df, param, col_name)
+                        df[col_name] = df[col_name].fillna(0)
+                    except Exception as e:
+                        pass
+                self.fund_data[symbol] = df
+
+        self._save_precalculated_factors()
+        print("因子预计算完成")
+
+    def _save_precalculated_factors(self):
+        """将预计算的因子数据保存到临时HDF文件"""
+        fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        cache_dir = os.path.join(fund_path, 'cache')
+        os.makedirs(cache_dir, exist_ok=True)
+        temp_hdf_path = os.path.join(cache_dir, 'fund_data_with_factors_bayesian.h5')
+
+        print(f"保存预计算因子数据到: {temp_hdf_path}")
+        try:
+            with pd.HDFStore(temp_hdf_path, mode='w', complevel=9, complib='blosc') as store:
+                for symbol, df in self.fund_data.items():
+                    store.put(symbol, df, format='table')
+            print(f"预计算因子数据已保存")
+        except Exception as e:
+            print(f"保存预计算因子数据失败: {e}")
+
+    def _create_temp_config(self, trial_params):
+        class TempConfig:
+            pass
+
+        tc = TempConfig()
+        tc.holding_period = trial_params.get('holding_period', self.base_config.holding_period)
+        tc.max_holding_count = trial_params.get('max_holding_count', self.base_config.max_holding_count)
+        tc.reallocate_funds = trial_params.get('reallocate_funds', self.base_config.reallocate_funds)
+        tc.offset_list = [trial_params.get('offset', self.base_config.offset_list[0] if self.base_config.offset_list else 0)]
+        tc.initial_usdt = getattr(self.base_config, 'initial_usdt', 10000)
+        tc.spot_c_rate = getattr(self.base_config, 'spot_c_rate', 0.001)
+
+        fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        tc.fund_path = fund_path
+        temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
+        if os.path.exists(temp_hdf_path):
+            tc.fund_path = fund_path
+            tc.data_config = {'fund_path': fund_path, 'use_bayesian_cache': True}
+        else:
+            tc.data_config = getattr(self.base_config, 'data_config', {'fund_path': fund_path})
+
+        tc.backtest_time_config = getattr(self.base_config, 'backtest_time_config', {})
+        tc.min_shares = getattr(self.base_config, 'min_shares', 100)
+        tc.enable_min_shares = getattr(self.base_config, 'enable_min_shares', True)
+        tc.keep_holding_on_empty = trial_params.get('keep_holding_on_empty', getattr(self.base_config, 'keep_holding_on_empty', True))
+        tc.backtest_name = getattr(self.base_config, 'backtest_name', '贝叶斯优化')
+
+        screening_factors = trial_params.get('screening_factors', self.base_config.factor_config.get('screening_factors', []).copy())
+        pre_filter_factors = trial_params.get('pre_filter_factors', self.base_config.factor_config.get('pre_filter_factors', []).copy())
+        post_filter_factors = trial_params.get('post_filter_factors', self.base_config.factor_config.get('post_filter_factors', []).copy())
+
+        tc.factor_config = {
+            'screening_factors': screening_factors,
+            'pre_filter_factors': pre_filter_factors,
+            'post_filter_factors': post_filter_factors,
+        }
+
+        return tc
+
+    def _run_single_backtest(self, trial_params):
+        temp_config = self._create_temp_config(trial_params)
+        offset = trial_params.get('offset', 0)
+
+        try:
+            capital_result = calculate_capital_growth(temp_config, offset=offset)
+            capital_df = capital_result[0] if isinstance(capital_result, tuple) else capital_result
+
+            if capital_df is None or (isinstance(capital_df, pd.DataFrame) and capital_df.empty):
+                return None
+
+            performance_results = {'capital_curve': capital_df}
+            evaluation_results = evaluate_strategy_detailed(performance_results['capital_curve'], None, temp_config, None, None)
+            eval_result = evaluation_results['evaluation']
+
+            if eval_result['max_drawdown'] != 0:
+                score = eval_result['annual_return'] / abs(eval_result['max_drawdown'])
+            else:
+                score = eval_result['annual_return']
+
+            result = {
+                'params': trial_params,
+                'cumulative_net_value': eval_result['cumulative_net_value'],
+                'annual_return': eval_result['annual_return'],
+                'max_drawdown': eval_result['max_drawdown'],
+                'sharpe_ratio': eval_result.get('sharpe_ratio', 0),
+                'win_rate': eval_result['win_rate'],
+                'profit_loss_ratio': eval_result['profit_loss_ratio'],
+                'winning_periods': eval_result['winning_periods'],
+                'losing_periods': eval_result['losing_periods'],
+                'score': score,
+            }
+
+            return result
+
+        except Exception as e:
+            print(f"  回测失败: {str(e)}")
+            return None
+
+    def _suggest_params(self, trial):
+        params = {}
+
+        for param_name, space in SEARCH_SPACE.items():
+            if space.get('enable', False):
+                if space['type'] == 'int':
+                    params[param_name] = trial.suggest_int(
+                        param_name, space['low'], space['high'], step=space.get('step', 1)
+                    )
+                elif space['type'] == 'float':
+                    params[param_name] = trial.suggest_float(
+                        param_name, space['low'], space['high'], step=space.get('step', None)
+                    )
+                elif space['type'] == 'categorical':
+                    params[param_name] = trial.suggest_categorical(param_name, space['choices'])
+            else:
+                if param_name == 'reallocate_funds':
+                    params[param_name] = getattr(self.base_config, 'reallocate_funds', True)
+                elif param_name == 'keep_holding_on_empty':
+                    params[param_name] = getattr(self.base_config, 'keep_holding_on_empty', True)
+                elif param_name == 'holding_period':
+                    params[param_name] = getattr(self.base_config, 'holding_period', 10)
+                elif param_name == 'max_holding_count':
+                    params[param_name] = getattr(self.base_config, 'max_holding_count', 10)
+                elif param_name == 'offset':
+                    offset_list = getattr(self.base_config, 'offset_list', [0])
+                    params[param_name] = offset_list[0] if offset_list else 0
+
+        # 筛选因子
+        def is_sf_enabled(space):
+            if isinstance(space, tuple):
+                return True
+            return space.get('enable', DEFAULT_SF_ENABLE)
+
+        enabled_sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items() if is_sf_enabled(v)}
+        base_screening = self.base_config.factor_config.get('screening_factors', [])
+        screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
+
+        for factor_name, space in SCREENING_FACTOR_SPACE.items():
+            if isinstance(space, tuple):
+                param_range = space
+            elif space.get('enable', DEFAULT_SF_ENABLE):
+                param_range = space.get('param_range', (10, 40))
+            else:
+                continue
+
+            param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1])
+            ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', space.get('ascending_choices', DEFAULT_SF_ASCENDING_CHOICES) if isinstance(space, dict) else DEFAULT_SF_ASCENDING_CHOICES)
+            weight_range = space.get('weight_range', DEFAULT_SF_WEIGHT_RANGE) if isinstance(space, dict) else DEFAULT_SF_WEIGHT_RANGE
+            weight = trial.suggest_float(f'sf_{factor_name}_weight', weight_range[0], weight_range[1], step=0.1)
+            screening_factors.append((factor_name, ascending, param, weight))
+
+        params['screening_factors'] = screening_factors
+
+        # 前置过滤因子
+        enabled_pf_names = {k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)}
+        base_pre_filter = self.base_config.factor_config.get('pre_filter_factors', [])
+        pre_filter_factors = [f for f in base_pre_filter if f[0] not in enabled_pf_names]
+
+        for factor_name, space in PRE_FILTER_SPACE.items():
+            if not space.get('enable', False):
+                continue
+
+            param = trial.suggest_categorical(f'pf_{factor_name}_param', space['param_choices'])
+            rule = trial.suggest_categorical(f'pf_{factor_name}_rule', space['rule_choices'])
+            keep = trial.suggest_categorical(f'pf_{factor_name}_keep', space['keep_condition_choices'])
+            pre_filter_factors.append((factor_name, param, rule, keep))
+
+        params['pre_filter_factors'] = pre_filter_factors
+
+        # 后置过滤因子
+        enabled_postf_names = {k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)}
+        base_post_filter = self.base_config.factor_config.get('post_filter_factors', [])
+        post_filter_factors = [f for f in base_post_filter if f[0] not in enabled_postf_names]
+
+        for factor_name, space in POST_FILTER_SPACE.items():
+            if not space.get('enable', False):
+                continue
+
+            param = trial.suggest_categorical(f'postf_{factor_name}_param', space['param_choices'])
+            rule = trial.suggest_categorical(f'postf_{factor_name}_rule', space['rule_choices'])
+            keep = trial.suggest_categorical(f'postf_{factor_name}_keep', space['keep_condition_choices'])
+            post_filter_factors.append((factor_name, param, rule, keep))
+
+        params['post_filter_factors'] = post_filter_factors
+
+        return params
+
+    def _objective(self, trial):
+        params = self._suggest_params(trial)
+        result = self._run_single_backtest(params)
+
+        if result is None:
+            return float('-inf') if OPTIMIZATION_DIRECTION == 'maximize' else float('inf')
+
+        result['trial_number'] = trial.number
+        self.trial_results.append(result)
+
+        target_value = result.get(OPTIMIZATION_TARGET, 0)
+
+        sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if v.get('enable', False)}])
+
+        print(f"  Trial #{trial.number:3d} | "
+              f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
+              f"净值={result['cumulative_net_value']:.2f} | "
+              f"年化={result['annual_return']:.2f}% | "
+              f"回撤={result['max_drawdown']:.2f}% | "
+              f"夏普={result['sharpe_ratio']:.2f} | "
+              f"周期={params.get('holding_period', '-')} | "
+              f"持仓={params.get('max_holding_count', '-')} | "
+              f"偏移={params.get('offset', '-')}"
+              f"{' | 因子=' + sf_str if sf_str else ''}")
+
+        return target_value
+
+    def optimize(self, n_trials=None):
+        n_trials = n_trials or N_TRIALS
+
+        print("\n" + "=" * 80)
+        print("贝叶斯优化参数搜索 (Optuna TPE)")
+        print("=" * 80)
+
+        enabled_params = [k for k, v in SEARCH_SPACE.items() if v.get('enable', False)]
+        enabled_sf = [k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, tuple) or v.get('enable', False)]
+        enabled_pf = [k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)]
+        enabled_postf = [k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)]
+
+        print(f"优化目标: {OPTIMIZATION_TARGET} ({OPTIMIZATION_DIRECTION})")
+        print(f"搜索次数: {n_trials}")
+        print(f"基础参数搜索: {enabled_params}")
+        print(f"筛选因子搜索: {enabled_sf}")
+        print(f"前置过滤搜索: {enabled_pf}")
+        print(f"后置过滤搜索: {enabled_postf}")
+        print("=" * 80)
+
+        self._precalculate_factors()
+
+        sampler = TPESampler(seed=42)
+        study = optuna.create_study(
+            direction=OPTIMIZATION_DIRECTION,
+            sampler=sampler,
+            study_name='fund_rotation_bayesian',
+        )
+
+        study.optimize(self._objective, n_trials=n_trials, show_progress_bar=True)
+
+        self.study = study
+
+        print("\n" + "=" * 80)
+        print("贝叶斯优化完成")
+        print("=" * 80)
+        print(f"最优 Trial #{study.best_trial.number}")
+        print(f"最优 {OPTIMIZATION_TARGET}: {study.best_value:.4f}")
+        print("最优参数:")
+        for k, v in study.best_params.items():
+            print(f"  {k}: {v}")
+
+        return study
+
+    def save_results(self):
+        if not self.trial_results:
+            print("没有结果可保存")
+            return
+
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+
+        all_data = []
+        for r in self.trial_results:
+            row = {
+                'trial_number': r.get('trial_number', 0),
+                'cumulative_net_value': r['cumulative_net_value'],
+                'annual_return': r['annual_return'],
+                'max_drawdown': r['max_drawdown'],
+                'sharpe_ratio': r['sharpe_ratio'],
+                'win_rate': r['win_rate'],
+                'profit_loss_ratio': r['profit_loss_ratio'],
+                'score': r['score'],
+            }
+            for k, v in r['params'].items():
+                if k not in ('screening_factors', 'pre_filter_factors', 'post_filter_factors'):
+                    row[k] = v
+                else:
+                    row[k] = str(v)
+            all_data.append(row)
+
+        df = pd.DataFrame(all_data)
+        df = df.sort_values(OPTIMIZATION_TARGET, ascending=(OPTIMIZATION_DIRECTION == 'minimize')).reset_index(drop=True)
+
+        csv_path = os.path.join(OUTPUT_DIR, f'bayesian_results_{timestamp}.csv')
+        df.to_csv(csv_path, index=False, encoding='utf-8-sig')
+        print(f"\n所有结果已保存: {csv_path}")
+
+        top10_path = os.path.join(OUTPUT_DIR, f'bayesian_top10_{timestamp}.csv')
+        df.head(10).to_csv(top10_path, index=False, encoding='utf-8-sig')
+        print(f"Top 10 结果已保存: {top10_path}")
+
+        if self.study:
+            best_params_path = os.path.join(OUTPUT_DIR, f'bayesian_best_params_{timestamp}.txt')
+            with open(best_params_path, 'w', encoding='utf-8') as f:
+                f.write("=" * 80 + "\n")
+                f.write("贝叶斯优化最优参数报告\n")
+                f.write("=" * 80 + "\n\n")
+                f.write(f"生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+                f.write(f"优化目标: {OPTIMIZATION_TARGET}\n")
+                f.write(f"最优值: {self.study.best_value:.4f}\n")
+                f.write(f"总试验次数: {len(self.trial_results)}\n\n")
+
+                f.write("-" * 80 + "\n")
+                f.write("最优参数\n")
+                f.write("-" * 80 + "\n")
+                for k, v in self.study.best_params.items():
+                    f.write(f"  {k}: {v}\n")
+
+                best_trial_result = None
+                for r in self.trial_results:
+                    if r.get('trial_number') == self.study.best_trial.number:
+                        best_trial_result = r
+                        break
+
+                if best_trial_result:
+                    f.write("\n" + "-" * 80 + "\n")
+                    f.write("最优回测指标\n")
+                    f.write("-" * 80 + "\n")
+                    f.write(f"  累计净值: {best_trial_result['cumulative_net_value']:.4f}\n")
+                    f.write(f"  年化收益率: {best_trial_result['annual_return']:.2f}%\n")
+                    f.write(f"  最大回撤: {best_trial_result['max_drawdown']:.2f}%\n")
+                    f.write(f"  夏普比率: {best_trial_result['sharpe_ratio']:.4f}\n")
+                    f.write(f"  胜率: {best_trial_result['win_rate']:.2f}%\n")
+                    f.write(f"  盈亏收益比: {best_trial_result['profit_loss_ratio']:.2f}\n")
+                    f.write(f"  综合评分: {best_trial_result['score']:.4f}\n")
+
+                f.write("\n" + "-" * 80 + "\n")
+                f.write("Top 10 参数组合\n")
+                f.write("-" * 80 + "\n")
+                for i, row in df.head(10).iterrows():
+                    f.write(f"\n排名 {i + 1}:\n")
+                    for col in df.columns:
+                        f.write(f"  {col}: {row[col]}\n")
+
+            print(f"最优参数报告已保存: {best_params_path}")
+
+        return csv_path
+
+    def generate_optuna_plots(self):
+        if not self.study:
+            print("没有优化结果，无法生成图表")
+            return
+
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+
+        try:
+            import plotly
+
+            fig_history = optuna.visualization.plot_optimization_history(self.study)
+            history_path = os.path.join(OUTPUT_DIR, f'optuna_history_{timestamp}.html')
+            fig_history.write_html(history_path)
+            print(f"优化历史图已保存: {history_path}")
+
+            if len(self.study.trials) > 1:
+                try:
+                    fig_importance = optuna.visualization.plot_param_importances(self.study)
+                    importance_path = os.path.join(OUTPUT_DIR, f'optuna_importance_{timestamp}.html')
+                    fig_importance.write_html(importance_path)
+                    print(f"参数重要性图已保存: {importance_path}")
+                except Exception:
+                    print("参数重要性图生成失败（可能试验次数不足）")
+
+            try:
+                fig_slice = optuna.visualization.plot_slice(self.study)
+                slice_path = os.path.join(OUTPUT_DIR, f'optuna_slice_{timestamp}.html')
+                fig_slice.write_html(slice_path)
+                print(f"参数关系图已保存: {slice_path}")
+            except Exception:
+                print("参数关系图生成失败")
+
+            try:
+                fig_parallel = optuna.visualization.plot_parallel_coordinate(self.study)
+                parallel_path = os.path.join(OUTPUT_DIR, f'optuna_parallel_{timestamp}.html')
+                fig_parallel.write_html(parallel_path)
+                print(f"平行坐标图已保存: {parallel_path}")
+            except Exception:
+                print("平行坐标图生成失败")
+
+        except ImportError:
+            print("缺少 plotly 库，无法生成交互式图表。安装: pip install plotly")
+
+
+def main():
+    print("=" * 80)
+    print("贝叶斯优化参数搜索程序 (Optuna)")
+    print("=" * 80)
+
+    optimizer = BayesianOptimizer(config)
+    study = optimizer.optimize()
+    optimizer.save_results()
+    optimizer.generate_optuna_plots()
+
+    print("\n" + "=" * 80)
+    print("全部完成！")
+    print("=" * 80)
+
+
+if __name__ == '__main__':
+    main()
