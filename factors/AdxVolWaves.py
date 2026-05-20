@@ -78,16 +78,27 @@ def signal(candle_df, param, *args):
     top_prev_vals = price_in_top_zone_prev.to_numpy()
     bottom_prev_vals = price_in_bottom_zone_prev.to_numpy()
 
-    last_buy_bar = -10**9
-    last_sell_bar = -10**9
+    top_enter = top_vals & (~top_prev_vals)
+    bottom_enter = bottom_vals & (~bottom_prev_vals)
 
-    for i in range(n):
-        if top_vals[i] and (not top_prev_vals[i]) and (i - last_sell_bar >= signal_cooldown):
-            enter_top[i] = True
-            last_sell_bar = i
-        if bottom_vals[i] and (not bottom_prev_vals[i]) and (i - last_buy_bar >= signal_cooldown):
-            enter_bottom[i] = True
-            last_buy_bar = i
+    if signal_cooldown > 0:
+        top_indices = np.where(top_enter)[0]
+        bottom_indices = np.where(bottom_enter)[0]
+
+        last_sell_bar = -10**9
+        for i in top_indices:
+            if i - last_sell_bar >= signal_cooldown:
+                enter_top[i] = True
+                last_sell_bar = i
+
+        last_buy_bar = -10**9
+        for i in bottom_indices:
+            if i - last_buy_bar >= signal_cooldown:
+                enter_bottom[i] = True
+                last_buy_bar = i
+    else:
+        enter_top = top_enter
+        enter_bottom = bottom_enter
 
     factor_main = np.where(enter_bottom, 1.0, 0.0)
     factor_main = np.where(enter_top, -1.0, factor_main)

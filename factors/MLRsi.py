@@ -82,45 +82,41 @@ def signal(candle_df, param_tuple, *args):
 
 # ------------------------------ 辅助函数：均线计算 ------------------------------
 def ma(src, length, ma_type, alma_sigma):
-    """
-    实现多种移动平均线计算，用于平滑RSI
-    :param src: 输入序列（RSI值，pandas.Series）
-    :param length: 计算周期
-    :param ma_type: 均线类型（SMA/Ema/Wma/ALMA）
-    :param alma_sigma: ALMA的sigma参数
-    :return: 平滑后的序列（pandas.Series）
-    """
     src_series = pd.Series(src)
 
     if ma_type == 'SMA':
-        # 简单移动平均线
         return src_series.rolling(window=length, min_periods=1).mean()
 
     elif ma_type == 'Ema':
-        # 指数移动平均线
         return src_series.ewm(span=length, adjust=False, min_periods=1).mean()
 
     elif ma_type == 'Wma':
-        # 加权移动平均线（权重1~length）
-        weights = np.arange(1, length + 1)
-        return src_series.rolling(window=length, min_periods=1).apply(
-            lambda x: np.dot(x, weights) / weights.sum()
-        )
+        weights = np.arange(1, length + 1, dtype=float)
+        weight_sum = weights.sum()
+        src_vals = src_series.values.astype(float)
+        n = len(src_vals)
+        result = np.full(n, np.nan)
+        cumsum = np.cumsum(src_vals * weights[0])
+        cumweight = np.cumsum(np.full(n, weights[0]))
+        for i in range(length - 1, n):
+            window = src_vals[i - length + 1:i + 1]
+            result[i] = np.dot(window, weights) / weight_sum
+        return pd.Series(result, index=src_series.index).ffill()
 
     elif ma_type == 'ALMA':
-        # 自适应均线（简化实现）
         m = (length - 1) / 2
         s = alma_sigma
-        def alma_calc(window):
-            if len(window) < length:
-                return window.mean()  # 数据不足时用SMA替代
-            weights = np.exp(-((np.arange(length) - m) **2) / (2 * s** 2))
-            weights /= weights.sum()
-            return np.dot(window, weights)
-        return src_series.rolling(window=length, min_periods=1).apply(alma_calc)
+        alma_weights = np.exp(-((np.arange(length) - m) ** 2) / (2 * s ** 2))
+        alma_weights /= alma_weights.sum()
+        src_vals = src_series.values.astype(float)
+        n = len(src_vals)
+        result = np.full(n, np.nan)
+        for i in range(length - 1, n):
+            window = src_vals[i - length + 1:i + 1]
+            result[i] = np.dot(window, alma_weights)
+        return pd.Series(result, index=src_series.index).ffill()
 
     else:
-        # 默认返回SMA（未实现的均线类型）
         return src_series.rolling(window=length, min_periods=1).mean()
 
 # ------------------------------ 辅助函数：K-means聚类 ------------------------------

@@ -48,7 +48,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 600  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 1000  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 # ====================================================================================================
 # 搜索空间配置
 # 开启的参数会参与联合优化，关闭的参数使用 config.py 中的默认值
@@ -96,87 +96,137 @@ SEARCH_SPACE = {
 # enable=True 时覆盖 config.py 中同名因子，特殊情况可单独设置
 # ====================================================================================================
 
-DEFAULT_SF_ENABLE = True
-DEFAULT_SF_ASCENDING_CHOICES = [False, True]
-DEFAULT_SF_WEIGHT_RANGE = (0.1, 2.0)
+# 筛选因子默认配置
+DEFAULT_SF_ENABLE = True  # 默认启用筛选因子
+DEFAULT_SF_ASCENDING_CHOICES = [False, True]  # 默认排序方向选项：False=降序(值越大越好)，True=升序(值越小越好)
+DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
+MAX_SF_COMBINATION_COUNT = 2  # 筛选因子最多选几个因子组合
+
+_SF_COMBINATIONS = None  # 缓存筛选因子组合，避免重复计算
+
+
+def _is_sf_enabled(space):
+    if isinstance(space, tuple):
+        return True
+    return space.get('enable', DEFAULT_SF_ENABLE)
+
+
+def _get_sf_factor_infos():
+    infos = []
+    for factor_name, space in SCREENING_FACTOR_SPACE.items():
+        if isinstance(space, tuple):
+            param_range = space
+            ascending_choices = DEFAULT_SF_ASCENDING_CHOICES
+            weight_range = DEFAULT_SF_WEIGHT_RANGE
+        elif space.get('enable', DEFAULT_SF_ENABLE):
+            param_range = space.get('param_range', (10, 40))
+            ascending_choices = space.get('ascending_choices', DEFAULT_SF_ASCENDING_CHOICES)
+            weight_range = space.get('weight_range', DEFAULT_SF_WEIGHT_RANGE)
+        else:
+            continue
+        infos.append((factor_name, param_range, ascending_choices, weight_range))
+    return infos
+
+
+def _build_sf_combinations():
+    global _SF_COMBINATIONS
+    if _SF_COMBINATIONS is not None:
+        return _SF_COMBINATIONS
+
+    infos = _get_sf_factor_infos()
+    combos = []
+
+    for info in infos:
+        combos.append((info,))
+
+    n = len(infos)
+    for i in range(n):
+        for j in range(i + 1, n):
+            combos.append((infos[i], infos[j]))
+            if len(combos) >= 120:
+                _SF_COMBINATIONS = combos
+                return combos
+
+    _SF_COMBINATIONS = combos
+    return combos
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    'ER': (5, 50),
-    'PctChange': (5, 60),
-    'PctChangeMax': (5, 60),
-    'MaSlope': (10, 60),
-    'MACDDif': (5, 40),
-    'AO': (5, 30),
-    'Rsi': (5, 30),
-    'Cmo': (10, 30),
-    'Ichimoku': (20, 60),
-    'TMV': (10, 40),
-    'Trend_score': (10, 60),
-    'Trend_score2': (10, 60),
-    'Ema7Slope': (5, 30),
-    '9_SharpeMomentum': (5, 30),
-    'GainLossRatio': (5, 30),
-    'Alpha101': (10, 40),
-    'BOP': (10, 30),
-    'MarketVolumeGrowth': (5, 30),
-    'SVWapBias': (10, 40),
-    'VWapBias_Optimized': (10, 40),
-    'roc': (5, 30),
-    '多头止盈': (5, 30),
+    'ER': (5, 50, 5),
+    'PctChange': (5, 60, 5),
+    'PctChangeMax': (5, 60, 5),
+    'MaSlope': (10, 60, 5),
+    'MACDDif': (5, 40, 5),
+    'AO': (5, 30, 5),
+    'Rsi': (5, 30, 5),
+    'Cmo': (10, 30, 5),
+    'Ichimoku': (20, 60, 5),
+    'TMV': (10, 40, 5),
+    'Trend_score': (10, 60, 5),
+    'Trend_score2': (10, 60, 5),
+    'Ema7Slope': (5, 30, 5),
+    '9_SharpeMomentum': (5, 30, 5),
+    'GainLossRatio': (5, 30, 5),
+    'Alpha101': (10, 40, 5),
+    'BOP': (10, 30, 5),
+    'MarketVolumeGrowth': (5, 30, 5),
+    'SVWapBias': (10, 40, 5),
+    'VWapBias_Optimized': (10, 40, 5),
+    'roc': (5, 30, 5),
+    '多头止盈': (5, 30, 5),
 
     # === 超买超卖类 ===
-    'KdjJ': (5, 30),
-    'Cci': (10, 40),
-    'Cci_EMA': (10, 40),
-    'CciBiasDiff': (10, 40),
-    'CciBiasRatio': (10, 40),
-    'Cci_v3': (5, 50),
-    'Cci_v4': (5, 50),
-    'Cci_v5': (5, 50),
-    'Z-CCI_EMA': (10, 40),
-    'BearishComposite': (10, 40),
-    'BearishCompositeSingle': (10, 40),
-    'Dmom': (10, 40),
-    'Hdd': (10, 40),
-    'Kdj': (5, 30),
+    'KdjJ': (5, 30, 5),
+    'Cci': (10, 40, 5),
+    'Cci_EMA': (10, 40, 5),
+    'CciBiasDiff': (10, 40, 5),
+    'CciBiasRatio': (10, 40, 5),
+    'Cci_v3': (5, 50, 5),
+    'Cci_v4': (5, 50, 5),
+    'Cci_v5': (5, 50, 5),
+    'Z-CCI_EMA': (10, 40, 5),
+    'BearishComposite': (10, 40, 5),
+    'BearishCompositeSingle': (10, 40, 5),
+    'Dmom': (10, 40, 5),
+    'Hdd': (10, 40, 5),
+    'Kdj': (5, 30, 5),
 
     # === 趋势强度/波动类 ===
-    'ADX': (10, 40),
-    'AdxPlus': (10, 40),
-    'AdxVolWaves': (10, 40),
-    'ATR': (10, 40),
-    'AtrCloseRatio': (10, 40),
-    'NATR_Pct': (10, 40),
-    'Boll': (10, 40),
-    'Bolling_v1': (10, 40),
-    'BOLL_Width': (10, 40),
-    'Bias': (10, 40),
-    'BiasSma': (10, 40),
+    'ADX': (10, 40, 5),
+    'AdxPlus': (10, 40, 5),
+    'AdxVolWaves': (10, 40, 5),
+    'ATR': (10, 40, 5),
+    'AtrCloseRatio': (10, 40, 5),
+    'NATR_Pct': (10, 40, 5),
+    'Boll': (10, 40, 5),
+    'Bolling_v1': (10, 40, 5),
+    'BOLL_Width': (10, 40, 5),
+    'Bias': (10, 40, 5),
+    'BiasSma': (10, 40, 5),
 
     # === 成交量/流动性类 ===
-    'Alpha006': (10, 40),
-    'Amv': (10, 40),
-    'QuoteVolumeMeanQ': (10, 40),
-    'VolumeUP': (10, 40),
-    'Volume_RS': (10, 40),
-    'UpRatio': (10, 40),
-    'UpTimeRatio': (10, 40),
-    'UpVolRatio': (10, 40),
-    'TurnoverRate': (10, 40),
-    'BreakoutPct': (10, 40),
+    'Alpha006': (10, 40, 5),
+    'Amv': (10, 40, 5),
+    'QuoteVolumeMeanQ': (10, 40, 5),
+    'VolumeUP': (10, 40, 5),
+    'Volume_RS': (10, 40, 5),
+    'UpRatio': (10, 40, 5),
+    'UpTimeRatio': (10, 40, 5),
+    'UpVolRatio': (10, 40, 5),
+    'TurnoverRate': (10, 40, 5),
+    'BreakoutPct': (10, 40, 5),
 
     # === 辅助/复合类 ===
-    'MAAMT': (10, 60),
-    'MA_Alignment': (10, 60),
-    'NatGator': (10, 40),
-    'PctMax': (10, 40),
-    'PSY': (10, 40),
-    'Rejection_Max': (5, 30),
-    'VAB_Peak': (5, 30),
-    'MaxDrawdown': (10, 40),
-    'Drawdown': (10, 40),
-    'ResidualVolatility': (10, 40),
+    'MAAMT': (10, 60, 5),
+    'MA_Alignment': (10, 60, 5),
+    'NatGator': (10, 40, 5),
+    'PctMax': (10, 40, 5),
+    'PSY': (10, 40, 5),
+    'Rejection_Max': (5, 30, 5),
+    'VAB_Peak': (5, 30, 5),
+    'MaxDrawdown': (10, 40, 5),
+    'Drawdown': (10, 40, 5),
+    'ResidualVolatility': (10, 40, 5),
 }
 
 # ====================================================================================================
@@ -320,13 +370,23 @@ class BayesianOptimizer:
 
         for factor_name, space in SCREENING_FACTOR_SPACE.items():
             if isinstance(space, tuple):
-                param_range = space
+                if len(space) == 2:
+                    param_low, param_high = space
+                    param_list = list(range(param_low, param_high + 1))
+                else:
+                    param_low, param_high, step = space
+                    param_list = list(range(param_low, param_high + 1, step))
             elif space.get('enable', DEFAULT_SF_ENABLE):
-                param_range = space.get('param_range', (10, 40))
+                pr = space.get('param_range', (10, 40))
+                if len(pr) == 2:
+                    param_low, param_high = pr
+                    param_list = list(range(param_low, param_high + 1))
+                else:
+                    param_low, param_high, step = pr
+                    param_list = list(range(param_low, param_high + 1, step))
             else:
                 continue
-            param_low, param_high = param_range
-            factors_to_calc.append(('screening', factor_name, list(range(param_low, param_high + 1))))
+            factors_to_calc.append(('screening', factor_name, param_list))
 
         for factor_name, space in PRE_FILTER_SPACE.items():
             if space.get('enable', False):
@@ -491,21 +551,21 @@ class BayesianOptimizer:
                 return True
             return space.get('enable', DEFAULT_SF_ENABLE)
 
-        enabled_sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items() if is_sf_enabled(v)}
+        enabled_sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items() if _is_sf_enabled(v)}
         base_screening = self.base_config.factor_config.get('screening_factors', [])
         screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
 
-        for factor_name, space in SCREENING_FACTOR_SPACE.items():
-            if isinstance(space, tuple):
-                param_range = space
-            elif space.get('enable', DEFAULT_SF_ENABLE):
-                param_range = space.get('param_range', (10, 40))
-            else:
-                continue
+        combos = _build_sf_combinations()
+        combo_labels = [str(i) for i in range(len(combos))]
+        combo_choice = trial.suggest_categorical('sf_combo', combo_labels)
+        combo_idx = int(combo_choice)
+        selected_infos = combos[combo_idx]
 
-            param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1])
-            ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', space.get('ascending_choices', DEFAULT_SF_ASCENDING_CHOICES) if isinstance(space, dict) else DEFAULT_SF_ASCENDING_CHOICES)
-            weight_range = space.get('weight_range', DEFAULT_SF_WEIGHT_RANGE) if isinstance(space, dict) else DEFAULT_SF_WEIGHT_RANGE
+        for factor_info in selected_infos:
+            factor_name, param_range, ascending_choices, weight_range = factor_info
+            step = param_range[2] if len(param_range) > 2 else 1
+            param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1], step=step)
+            ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', ascending_choices)
             weight = trial.suggest_float(f'sf_{factor_name}_weight', weight_range[0], weight_range[1], step=0.1)
             screening_factors.append((factor_name, ascending, param, weight))
 
@@ -557,7 +617,7 @@ class BayesianOptimizer:
 
         target_value = result.get(OPTIMIZATION_TARGET, 0)
 
-        sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if v.get('enable', False)}])
+        sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, dict) and v.get('enable', False)}])
 
         print(f"  Trial #{trial.number:3d} | "
               f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
