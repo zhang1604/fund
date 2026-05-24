@@ -1,5 +1,5 @@
 """
-Ichimoku_CciBiasDiff_ATR_6.03
+TMV_ER_KDJJ_多头止盈_9.9
 """
 
 # ====================================================================================================
@@ -16,7 +16,8 @@ Ichimoku_CciBiasDiff_ATR_6.03
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    ('Ichimoku', 23, 'pct:<30', False),  # 保留收盘价排名前50%的数据
+    ('AvgAmount_Filter', (6, 800*10000), 'val:>=1', True),  
+    ('TMV', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
 ]
 
 # 筛选因子配置
@@ -25,15 +26,13 @@ pre_filter_factors = [
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-
-    ('CciBiasDiff', False, 24, 1),
-   
+    ('KdjJ', False, 5, 0.5),
+    ('ER', False, 15, 0.7),
 ]
 
 post_filter_factors = [
-  
-    ('ATR', 92, 'pct:<30', True),  # 保留收盘价排名前50%的数据
-
+     ('多头止盈', 50, 'pct:<30', False),  # 保留收盘价排名前50%的数据
+    ('多头止盈', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
 ]
 
 # 因子配置字典
@@ -48,13 +47,13 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 10,  # 持仓周期（天数）
-    'max_holding_count': 10,  # 最大持仓基金数量
+    'holding_period': 24,  # 持仓周期（天数）
+    'max_holding_count': 4,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [7],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
-    'keep_holding_on_empty': True,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
+    'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
 }
 
 # ====================================================================================================
@@ -63,7 +62,7 @@ holding_config = {
 
 backtest_time_config = {
     'start_date': '2021-01-01',  # 回测开始时间，step1中data_wrangling会从该日期开始加载数据
-    'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
+    'end_date': '2125-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
 }
 
 # ====================================================================================================
@@ -91,7 +90,7 @@ data_config = {
 # ====================================================================================================
 
 strategy_config = {
-    'backtest_name': 'Ichimoku_CciBiasDiff_ATR（华宝证券）',  # 回测组名称
+    'backtest_name': 'TMV_ER_KDJJ_多头止盈',  # 回测组名称
 }
 
 # ====================================================================================================
@@ -145,6 +144,9 @@ holding_period = holding_config['holding_period']
 max_holding_count = holding_config['max_holding_count']
 reallocate_funds = holding_config['reallocate_funds']
 offset_list = holding_config['offset_list']
+min_shares = holding_config['min_shares']
+enable_min_shares = holding_config['enable_min_shares']
+keep_holding_on_empty = holding_config['keep_holding_on_empty']
 
 # 回测时间配置
 start_date = backtest_time_config['start_date']

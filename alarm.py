@@ -17,10 +17,11 @@ import importlib.util
 
 os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
 
-TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [
+    'strategy.TMV_ER_KDJJ_多头止盈',
     'strategy.SVWapBias_CciBiasDiff_ATR',
     'strategy.ATR_AO_NATR_Pct',
 ]

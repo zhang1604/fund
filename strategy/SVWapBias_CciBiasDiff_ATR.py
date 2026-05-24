@@ -29,7 +29,7 @@ screening_factors = [
 
 post_filter_factors = [
     ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
-    ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
+    # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
 
 ]
 
@@ -142,6 +142,9 @@ holding_period = holding_config['holding_period']
 max_holding_count = holding_config['max_holding_count']
 reallocate_funds = holding_config['reallocate_funds']
 offset_list = holding_config['offset_list']
+min_shares = holding_config['min_shares']
+enable_min_shares = holding_config['enable_min_shares']
+keep_holding_on_empty = holding_config['keep_holding_on_empty']
 
 # 回测时间配置
 start_date = backtest_time_config['start_date']

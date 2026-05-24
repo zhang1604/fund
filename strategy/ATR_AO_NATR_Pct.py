@@ -27,8 +27,8 @@ pre_filter_factors = [
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-    #  ('AO', False, (6,50), 1),
-    ('AO', False, 15 , 1),
+     ('AO', False, (6,50), 1),
+    # ('AO', False, 15 , 1),
    
 ]
 
@@ -147,6 +147,9 @@ holding_period = holding_config['holding_period']
 max_holding_count = holding_config['max_holding_count']
 reallocate_funds = holding_config['reallocate_funds']
 offset_list = holding_config['offset_list']
+min_shares = holding_config['min_shares']
+enable_min_shares = holding_config['enable_min_shares']
+keep_holding_on_empty = holding_config['keep_holding_on_empty']
 
 # 回测时间配置
 start_date = backtest_time_config['start_date']
