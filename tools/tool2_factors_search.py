@@ -75,7 +75,7 @@ class SimpleFactorOptimizer:
         print("计算因子...")
         fund_data = calc_factors(self.config)
         
-        print(f"数据加载完成")
+        print("数据加载完成")
         return fund_data
     
     def evaluate_single_factor(self, fund_data, factor_name, factor_param, filter_rule=None, keep_condition=None):
@@ -256,7 +256,7 @@ class SimpleFactorOptimizer:
                 results.append(result)
                 print(f"  得分: {eval_result['score']:.4f}")
             else:
-                print(f"  评估失败")
+                print("  评估失败")
         
         return pd.DataFrame(results)
 
@@ -408,7 +408,7 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
         print(f"因子名称: {best_result['factor_name']}")
         print(f"最佳参数: {best_result['factor_param']}")
         print(f"得分: {best_result['score']:.4f}")
-        print(f"\n详细指标:")
+        print("\n详细指标:")
         print(f"  夏普比率: {best_result['sharpe_ratio']:.4f}")
         print(f"  年化收益率: {best_result['annual_return']:.2f}%")
         print(f"  最大回撤: {best_result['max_drawdown']:.2f}%")
@@ -460,97 +460,97 @@ if __name__ == '__main__':
         # keep_condition=False: 删除满足条件的标的
         filter_factor_names = [
             # === 风险过滤类 ===
-            # 'MaxDrawdown',                 # 最大回撤，>80%百分位删除
-            # 'Drawdown',                    # 回撤，>80%百分位删除
-            # 'ResidualVolatility',          # 残余波动，>80%百分位删除
-            # 'NATR_Pct',                    # 归一化ATR变化，>80%百分位删除
-            # 'AtrCloseRatio',              # ATR/收盘价比，>80%百分位删除
-            # 'Rejection_Max',               # 最大日内回撤，val==1删除（曾大幅下跌）
-            # # # === 空头信号过滤类 ===
-            # 'BearishCompositeSingle',       # 空头综合信号，>70%百分位删除
-            # 'BearishComposite',             # 空头综合信号，>70%百分位删除
-            # # === 狂热逃顶过滤 ===
-            # 'VAB_Peak',                    # 极度狂热状态，val==1删除
-            # # # # # #  === 趋势/动量类（推荐） ===
-            # # 'ER',                          # 效率比率，0~1，降序
-            # 'PctChange',                   # n日涨跌幅，降序
-            # 'PctChangeMax',                # n日最大单日涨幅，降序
-            # 'MaSlope',                     # 均线斜率，降序
-            # 'MACDDif',                     # MACD差值，降序
-            # 'AO',                          # 动量震荡，降序
-            # 'Rsi',                         # RSI，0~100，降序
-            # 'Cmo',                         # CMO动量，-100~100，降序
-            # 'Ichimoku',                    # 一目云图，-1~1，降序
-            # # 'TMV',                         # 趋势动量综合，-2~2，降序
-            # 'Trend_score',                 # 趋势评分，降序
-            # 'Trend_score2',                # 趋势评分2，降序
-            # 'Ema7Slope',                   # EMA7斜率，降序
-            # '9_SharpeMomentum',            # 夏普动量，降序
-            # 'GainLossRatio',               # 涨幅/跌幅比，降序
-            # 'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
-            # 'BOP',                         # 动量摆动指标，-1~1，降序
-            # 'MarketVolumeGrowth',          # 市场成交量增长，降序
-            # 'SVWapBias',                   # VWap偏差，降序
-            # 'VWapBias_Optimized',          # VWap偏差优化，降序
-            # 'roc',                         # 变化率，降序
-            # '多头止盈',                     # 多头止盈信号，降序
-            # # # # === 超买超卖类（注意排序方向） ===
-            # # # # 升序(True)：值小表示超卖，可能反弹
-            # # # 'KdjJ',                        # KDJ的J值，升序
-            # 'Cci',                         # CCI，升序
-            # 'Cci_EMA',                     # CCI的EMA平滑，升序
-            # 'CciBiasDiff',                 # CCI偏离均值差，升序
-            # 'CciBiasRatio',                # CCI偏离均值比，升序
-            # 'Cci_v3', 'Cci_v4', 
-            # 'Cci_v5', # CCI变体，升序
-            # 'Z-CCI_EMA',                   # Z-score标准化CCI，升序
-            # 'BearishComposite',            # 空头综合，0~1，升序
-            # 'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
-            # 'Dmom',                        # 下行动量，升序
-            # 'Hdd',                         # 下行偏差，升序
-            # 'Kdj',                         # KDJ的J值，降序（值大超买）
-            # # # # === 趋势强度/波动类 ===
-            # 'ADX',                         # 趋势强度，0~100，降序
-            # 'AdxPlus',                     # +DI方向性指标，降序
-            # 'AdxVolWaves',                 # ADX波动组合
-            # 'ATR',                         # 真实波幅，需结合
-            # 'AtrCloseRatio',               # ATR/收盘价比，需结合
-            # 'NATR_Pct',                    # 归一化ATR变化，需结合
-            # 'Boll',                        # 布林带位置，需结合
-            # 'Bolling_v1',                  # 布林带Z-Score，需结合
-            # 'BOLL_Width',                  # 布林带宽变化，需结合
-            # 'Bias',                        # 偏离率，需结合
-            # 'BiasSma',                     # 偏离率平滑，需结合
+            'MaxDrawdown',                 # 最大回撤，>80%百分位删除
+            'Drawdown',                    # 回撤，>80%百分位删除
+            'ResidualVolatility',          # 残余波动，>80%百分位删除
+            'NATR_Pct',                    # 归一化ATR变化，>80%百分位删除
+            'AtrCloseRatio',              # ATR/收盘价比，>80%百分位删除
+            'Rejection_Max',               # 最大日内回撤，val==1删除（曾大幅下跌）
+            # # === 空头信号过滤类 ===
+            'BearishCompositeSingle',       # 空头综合信号，>70%百分位删除
+            'BearishComposite',             # 空头综合信号，>70%百分位删除
+            # === 狂热逃顶过滤 ===
+            'VAB_Peak',                    # 极度狂热状态，val==1删除
+            # # # # #  === 趋势/动量类（推荐） ===
+            # 'ER',                          # 效率比率，0~1，降序
+            'PctChange',                   # n日涨跌幅，降序
+            'PctChangeMax',                # n日最大单日涨幅，降序
+            'MaSlope',                     # 均线斜率，降序
+            'MACDDif',                     # MACD差值，降序
+            'AO',                          # 动量震荡，降序
+            'Rsi',                         # RSI，0~100，降序
+            'Cmo',                         # CMO动量，-100~100，降序
+            'Ichimoku',                    # 一目云图，-1~1，降序
+            # 'TMV',                         # 趋势动量综合，-2~2，降序
+            'Trend_score',                 # 趋势评分，降序
+            'Trend_score2',                # 趋势评分2，降序
+            'Ema7Slope',                   # EMA7斜率，降序
+            '9_SharpeMomentum',            # 夏普动量，降序
+            'GainLossRatio',               # 涨幅/跌幅比，降序
+            'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
+            'BOP',                         # 动量摆动指标，-1~1，降序
+            'MarketVolumeGrowth',          # 市场成交量增长，降序
+            'SVWapBias',                   # VWap偏差，降序
+            'VWapBias_Optimized',          # VWap偏差优化，降序
+            'roc',                         # 变化率，降序
+            '多头止盈',                     # 多头止盈信号，降序
+            # # # === 超买超卖类（注意排序方向） ===
+            # # # 升序(True)：值小表示超卖，可能反弹
+            # # 'KdjJ',                        # KDJ的J值，升序
+            'Cci',                         # CCI，升序
+            'Cci_EMA',                     # CCI的EMA平滑，升序
+            'CciBiasDiff',                 # CCI偏离均值差，升序
+            'CciBiasRatio',                # CCI偏离均值比，升序
+            'Cci_v3', 'Cci_v4', 
+            'Cci_v5', # CCI变体，升序
+            'Z-CCI_EMA',                   # Z-score标准化CCI，升序
+            'BearishComposite',            # 空头综合，0~1，升序
+            'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
+            'Dmom',                        # 下行动量，升序
+            'Hdd',                         # 下行偏差，升序
+            'Kdj',                         # KDJ的J值，降序（值大超买）
+            # # # === 趋势强度/波动类 ===
+            'ADX',                         # 趋势强度，0~100，降序
+            'AdxPlus',                     # +DI方向性指标，降序
+            'AdxVolWaves',                 # ADX波动组合
+            'ATR',                         # 真实波幅，需结合
+            'AtrCloseRatio',               # ATR/收盘价比，需结合
+            'NATR_Pct',                    # 归一化ATR变化，需结合
+            'Boll',                        # 布林带位置，需结合
+            'Bolling_v1',                  # 布林带Z-Score，需结合
+            'BOLL_Width',                  # 布林带宽变化，需结合
+            'Bias',                        # 偏离率，需结合
+            'BiasSma',                     # 偏离率平滑，需结合
             # # # # # # === 成交量/流动性类 ===
-            'AvgAmount_Filter',              # 成交量过滤，0~1，降序
-            # 'Alpha006',                    # 量价相关性，-1~1，降序
-            # 'Amv',                         # 成交金额标准化，0~1，降序
-            # 'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
-            # 'VolumeUP',                    # 放量比例，0~1，降序
-            # 'Volume_RS',                    # 成交量相对强度，降序
-            # 'UpRatio',                     # 上涨时间比，0~1，降序
-            # 'UpTimeRatio',                 # 上涨时间比，0~1，降序
-            # 'UpVolRatio',                  # 上涨成交量比，0~1，降序
-            # 'TurnoverRate',                # 换手率，需结合
-            # 'BreakoutPct',                 # 突破百分比，需结合
-            # # # === 辅助/复合类 ===
-            # 'MAAMT',                       # MA综合，需结合
-            # 'MA_Alignment',                # MA对齐度，需结合
-            # 'NatGator',                    # NatGator指标，需结合
-            # 'PctMax',                      # 价格位置，需结合
-            # 'PSY',                         # 心理线，需结合
-            # 'Rejection_Max',               # 最大回撤过滤，0/1
-            # 'VAB_Peak',                    # 狂热逃顶，0/1
-            # 'MaxDrawdown',                  # 最大回撤，需结合
-            # 'Drawdown',                     # 回撤，需结合
-            # 'ResidualVolatility',           # 残余波动，需结合
+            # 'AvgAmount_Filter',              # 成交量过滤，0~1，降序
+            'Alpha006',                    # 量价相关性，-1~1，降序
+            'Amv',                         # 成交金额标准化，0~1，降序
+            'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
+            'VolumeUP',                    # 放量比例，0~1，降序
+            'Volume_RS',                    # 成交量相对强度，降序
+            'UpRatio',                     # 上涨时间比，0~1，降序
+            'UpTimeRatio',                 # 上涨时间比，0~1，降序
+            'UpVolRatio',                  # 上涨成交量比，0~1，降序
+            'TurnoverRate',                # 换手率，需结合
+            'BreakoutPct',                 # 突破百分比，需结合
+            # # === 辅助/复合类 ===
+            'MAAMT',                       # MA综合，需结合
+            'MA_Alignment',                # MA对齐度，需结合
+            'NatGator',                    # NatGator指标，需结合
+            'PctMax',                      # 价格位置，需结合
+            'PSY',                         # 心理线，需结合
+            'Rejection_Max',               # 最大回撤过滤，0/1
+            'VAB_Peak',                    # 狂热逃顶，0/1
+            'MaxDrawdown',                  # 最大回撤，需结合
+            'Drawdown',                     # 回撤，需结合
+            'ResidualVolatility',           # 残余波动，需结合
 
 
         ]
-        # filter_param_values = range(5, 11, 1) # 两个因子的参数范围  # 参数范围：75-95
-        filter_param_values = [(d, t) for d in range(5, 11) for t in range(200*10000, 1100*10000, 200*10000)]
-        filter_rules = ['val:>=1']  # 过滤规则：保留百分位数大于70%的数据（即删除最高的30%）
-        filter_keep_conditions = [True]  # False=删除满足条件的
+        filter_param_values = range(20, 21, 1) # 两个因子的参数范围  # 参数范围：75-95
+        # filter_param_values = [(d, t) for d in range(5, 11) for t in range(200*10000, 1100*10000, 200*10000)]
+        filter_rules = ['pct:<20']  # 过滤规则：保留百分位数大于70%的数据（即删除最高的30%）
+        filter_keep_conditions = [True, False]  # False=删除满足条件的
         # filter_factor_types = ['pre_filter']
         filter_factor_types = ['post_filter']
         
@@ -592,82 +592,185 @@ if __name__ == '__main__':
         
         # ---- 推荐排序筛选因子 ----
         screening_factor_names = [
+            # === Alpha_factors 因子（97个，已适配基金数据） ===
+            # 注意：因子路径为 Alpha_factors.Alpha_XXX，已删除失效因子 022, 042, 083
+            'Alpha_factors.Alpha_001',
+            'Alpha_factors.Alpha_002',
+            'Alpha_factors.Alpha_003',
+            'Alpha_factors.Alpha_004',
+            'Alpha_factors.Alpha_005',
+            'Alpha_factors.Alpha_006',
+            'Alpha_factors.Alpha_007',
+            'Alpha_factors.Alpha_008',
+            'Alpha_factors.Alpha_009',
+            'Alpha_factors.Alpha_010',
+            'Alpha_factors.Alpha_011',
+            'Alpha_factors.Alpha_012',
+            'Alpha_factors.Alpha_013',
+            'Alpha_factors.Alpha_014',
+            'Alpha_factors.Alpha_015',
+            'Alpha_factors.Alpha_016',
+            'Alpha_factors.Alpha_017',
+            'Alpha_factors.Alpha_018',
+            'Alpha_factors.Alpha_019',
+            'Alpha_factors.Alpha_020',
+            'Alpha_factors.Alpha_021',
+            # Alpha_022 已删除（完全依赖 Inst_Net_Buy，恒为0）
+            'Alpha_factors.Alpha_023',
+            'Alpha_factors.Alpha_024',
+            'Alpha_factors.Alpha_025',
+            'Alpha_factors.Alpha_026',
+            'Alpha_factors.Alpha_027',
+            'Alpha_factors.Alpha_028',
+            'Alpha_factors.Alpha_029',
+            'Alpha_factors.Alpha_030',
+            'Alpha_factors.Alpha_031',
+            'Alpha_factors.Alpha_032',
+            'Alpha_factors.Alpha_033',
+            'Alpha_factors.Alpha_034',
+            'Alpha_factors.Alpha_035',
+            'Alpha_factors.Alpha_036',
+            'Alpha_factors.Alpha_037',
+            'Alpha_factors.Alpha_038',
+            'Alpha_factors.Alpha_039',
+            'Alpha_factors.Alpha_040',
+            'Alpha_factors.Alpha_041',
+            # Alpha_042 已删除（完全依赖 Inst_Net_Buy，恒为0）
+            'Alpha_factors.Alpha_043',
+            'Alpha_factors.Alpha_044',
+            'Alpha_factors.Alpha_045',
+            'Alpha_factors.Alpha_046',
+            'Alpha_factors.Alpha_047',
+            'Alpha_factors.Alpha_048',
+            'Alpha_factors.Alpha_049',
+            'Alpha_factors.Alpha_050',
+            'Alpha_factors.Alpha_051',
+            'Alpha_factors.Alpha_052',
+            'Alpha_factors.Alpha_053',
+            'Alpha_factors.Alpha_054',
+            'Alpha_factors.Alpha_055',
+            'Alpha_factors.Alpha_056',
+            'Alpha_factors.Alpha_057',
+            'Alpha_factors.Alpha_058',
+            'Alpha_factors.Alpha_059',
+            'Alpha_factors.Alpha_060',
+            'Alpha_factors.Alpha_061',
+            'Alpha_factors.Alpha_062',
+            'Alpha_factors.Alpha_063',
+            'Alpha_factors.Alpha_064',
+            'Alpha_factors.Alpha_065',
+            'Alpha_factors.Alpha_066',
+            'Alpha_factors.Alpha_067',
+            'Alpha_factors.Alpha_068',
+            'Alpha_factors.Alpha_069',
+            'Alpha_factors.Alpha_070',
+            'Alpha_factors.Alpha_071',
+            'Alpha_factors.Alpha_072',
+            'Alpha_factors.Alpha_073',
+            'Alpha_factors.Alpha_074',
+            'Alpha_factors.Alpha_075',
+            'Alpha_factors.Alpha_076',
+            'Alpha_factors.Alpha_077',
+            'Alpha_factors.Alpha_078',
+            'Alpha_factors.Alpha_079',
+            'Alpha_factors.Alpha_080',
+            'Alpha_factors.Alpha_081',
+            'Alpha_factors.Alpha_082',
+            # Alpha_083 已删除（完全依赖 Inst_Net_Buy，恒为0）
+            'Alpha_factors.Alpha_084',
+            'Alpha_factors.Alpha_085',
+            'Alpha_factors.Alpha_086',
+            'Alpha_factors.Alpha_087',
+            'Alpha_factors.Alpha_088',
+            'Alpha_factors.Alpha_089',
+            'Alpha_factors.Alpha_090',
+            'Alpha_factors.Alpha_091',
+            'Alpha_factors.Alpha_092',
+            'Alpha_factors.Alpha_093',
+            'Alpha_factors.Alpha_094',
+            'Alpha_factors.Alpha_095',
+            'Alpha_factors.Alpha_096',
+            'Alpha_factors.Alpha_097',
+            'Alpha_factors.Alpha_098',
+            'Alpha_factors.Alpha_099',
+            'Alpha_factors.Alpha_100',
+            
             # === 趋势/动量类（推荐） ===
-            'ER',                          # 效率比率，0~1，降序
-            'PctChange',                   # n日涨跌幅，降序
-            'PctChangeMax',                # n日最大单日涨幅，降序
-            'MaSlope',                     # 均线斜率，降序
-            'MACDDif',                     # MACD差值，降序
-            # 'AO',                          # 动量震荡，降序
-            'Rsi',                         # RSI，0~100，降序
-            'Cmo',                         # CMO动量，-100~100，降序
-            'Ichimoku',                    # 一目云图，-1~1，降序
-            'TMV',                         # 趋势动量综合，-2~2，降序
-            'Trend_score',                 # 趋势评分，降序
-            'Trend_score2',                # 趋势评分2，降序
-            'Ema7Slope',                   # EMA7斜率，降序
-            '9_SharpeMomentum',            # 夏普动量，降序
-            'GainLossRatio',               # 涨幅/跌幅比，降序
-            'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
-            'BOP',                         # 动量摆动指标，-1~1，降序
-            'MarketVolumeGrowth',          # 市场成交量增长，降序
-            'SVWapBias',                   # VWap偏差，降序
-            'VWapBias_Optimized',          # VWap偏差优化，降序
-            'roc',                         # 变化率，降序
-            '多头止盈',                     # 多头止盈信号，降序
+            # 'ER',                          # 效率比率，0~1，降序
+            # 'PctChange',                   # n日涨跌幅，降序
+            # 'PctChangeMax',                # n日最大单日涨幅，降序
+            # 'MaSlope',                     # 均线斜率，降序
+            # 'MACDDif',                     # MACD差值，降序
+            # # 'AO',                          # 动量震荡，降序
+            # 'Rsi',                         # RSI，0~100，降序
+            # 'Cmo',                         # CMO动量，-100~100，降序
+            # 'Ichimoku',                    # 一目云图，-1~1，降序
+            # 'TMV',                         # 趋势动量综合，-2~2，降序
+            # 'Trend_score',                 # 趋势评分，降序
+            # 'Trend_score2',                # 趋势评分2，降序
+            # 'Ema7Slope',                   # EMA7斜率，降序
+            # '9_SharpeMomentum',            # 夏普动量，降序
+            # 'GainLossRatio',               # 涨幅/跌幅比，降序
+            # 'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
+            # 'BOP',                         # 动量摆动指标，-1~1，降序
+            # 'MarketVolumeGrowth',          # 市场成交量增长，降序
+            # 'SVWapBias',                   # VWap偏差，降序
+            # 'VWapBias_Optimized',          # VWap偏差优化，降序
+            # 'roc',                         # 变化率，降序
+            # '多头止盈',                     # 多头止盈信号，降序
             
-            # === 超买超卖类（注意排序方向） ===
-            # 升序(True)：值小表示超卖，可能反弹
-            'KdjJ',                        # KDJ的J值，升序
-            'Cci',                         # CCI，升序
-            'Cci_EMA',                     # CCI的EMA平滑，升序
-            'CciBiasDiff',                 # CCI偏离均值差，升序
-            'CciBiasRatio',                # CCI偏离均值比，升序
-            'Cci_v3', 'Cci_v4',
-             'Cci_v5', # CCI变体，升序
-            'Z-CCI_EMA',                   # Z-score标准化CCI，升序
-            'BearishComposite',            # 空头综合，0~1，升序
-            'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
-            'Dmom',                        # 下行动量，升序
-            'Hdd',                         # 下行偏差，升序
-            'Kdj',                         # KDJ的J值，降序（值大超买）
+            # # === 超买超卖类（注意排序方向） ===
+            # # 升序(True)：值小表示超卖，可能反弹
+            # 'KdjJ',                        # KDJ的J值，升序
+            # 'Cci',                         # CCI，升序
+            # 'Cci_EMA',                     # CCI的EMA平滑，升序
+            # 'CciBiasDiff',                 # CCI偏离均值差，升序
+            # 'CciBiasRatio',                # CCI偏离均值比，升序
+            # 'Cci_v3', 'Cci_v4',
+            #  'Cci_v5', # CCI变体，升序
+            # 'Z-CCI_EMA',                   # Z-score标准化CCI，升序
+            # 'BearishComposite',            # 空头综合，0~1，升序
+            # 'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
+            # 'Dmom',                        # 下行动量，升序
+            # 'Hdd',                         # 下行偏差，升序
+            # 'Kdj',                         # KDJ的J值，降序（值大超买）
             
-            # === 趋势强度/波动类 ===
-            'ADX',                         # 趋势强度，0~100，降序
-            'AdxPlus',                     # +DI方向性指标，降序
-            'AdxVolWaves',                 # ADX波动组合
-            'ATR',                         # 真实波幅，需结合
-            'AtrCloseRatio',               # ATR/收盘价比，需结合
-            'NATR_Pct',                    # 归一化ATR变化，需结合
-            'Boll',                        # 布林带位置，需结合
-            'Bolling_v1',                  # 布林带Z-Score，需结合
-            'BOLL_Width',                  # 布林带宽变化，需结合
-            'Bias',                        # 偏离率，需结合
-            'BiasSma',                     # 偏离率平滑，需结合
+            # # === 趋势强度/波动类 ===
+            # 'ADX',                         # 趋势强度，0~100，降序
+            # 'AdxPlus',                     # +DI方向性指标，降序
+            # 'AdxVolWaves',                 # ADX波动组合
+            # 'ATR',                         # 真实波幅，需结合
+            # 'AtrCloseRatio',               # ATR/收盘价比，需结合
+            # 'NATR_Pct',                    # 归一化ATR变化，需结合
+            # 'Boll',                        # 布林带位置，需结合
+            # 'Bolling_v1',                  # 布林带Z-Score，需结合
+            # 'BOLL_Width',                  # 布林带宽变化，需结合
+            # 'Bias',                        # 偏离率，需结合
+            # 'BiasSma',                     # 偏离率平滑，需结合
             
-            # === 成交量/流动性类 ===
-            'Alpha006',                    # 量价相关性，-1~1，降序
-            'Amv',                         # 成交金额标准化，0~1，降序
-            'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
-            'VolumeUP',                    # 放量比例，0~1，降序
-            'Volume_RS',                    # 成交量相对强度，降序
-            'UpRatio',                     # 上涨时间比，0~1，降序
-            'UpTimeRatio',                 # 上涨时间比，0~1，降序
-            'UpVolRatio',                  # 上涨成交量比，0~1，降序
-            'TurnoverRate',                # 换手率，需结合
-            'BreakoutPct',                 # 突破百分比，需结合
+            # # === 成交量/流动性类 ===
+            # 'Alpha006',                    # 量价相关性，-1~1，降序
+            # 'Amv',                         # 成交金额标准化，0~1，降序
+            # 'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
+            # 'VolumeUP',                    # 放量比例，0~1，降序
+            # 'Volume_RS',                    # 成交量相对强度，降序
+            # 'UpRatio',                     # 上涨时间比，0~1，降序
+            # 'UpTimeRatio',                 # 上涨时间比，0~1，降序
+            # 'UpVolRatio',                  # 上涨成交量比，0~1，降序
+            # 'TurnoverRate',                # 换手率，需结合
+            # 'BreakoutPct',                 # 突破百分比，需结合
             
-            # === 辅助/复合类 ===
-            'MAAMT',                       # MA综合，需结合
-            'MA_Alignment',                # MA对齐度，需结合
-            'NatGator',                    # NatGator指标，需结合
-            'PctMax',                      # 价格位置，需结合
-            'PSY',                         # 心理线，需结合
-            'Rejection_Max',               # 最大回撤过滤，0/1
-            'VAB_Peak',                    # 狂热逃顶，0/1
-            'MaxDrawdown',                  # 最大回撤，需结合
-            'Drawdown',                     # 回撤，需结合
-            'ResidualVolatility',           # 残余波动，需结合
+            # # === 辅助/复合类 ===
+            # 'MAAMT',                       # MA综合，需结合
+            # 'MA_Alignment',                # MA对齐度，需结合
+            # 'NatGator',                    # NatGator指标，需结合
+            # 'PctMax',                      # 价格位置，需结合
+            # 'PSY',                         # 心理线，需结合
+            # 'Rejection_Max',               # 最大回撤过滤，0/1
+            # 'VAB_Peak',                    # 狂热逃顶，0/1
+            # 'MaxDrawdown',                  # 最大回撤，需结合
+            # 'Drawdown',                     # 回撤，需结合
+            # 'ResidualVolatility',           # 残余波动，需结合
         ]
         screening_param_values = range(20, 21, 1) ,  # 参数范围：20, 21, 22
         screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
@@ -692,7 +795,7 @@ if __name__ == '__main__':
         print("\n" + "="*80)
         print("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
         print("="*80)
-        print(f"筛选因子配置：使用 config.py 中的配置")
+        print("筛选因子配置：使用 config.py 中的配置")
         print(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
         print(f"排序方式: {[f[1] for f in config.screening_factors]}")
         print("="*80)
@@ -737,7 +840,7 @@ if __name__ == '__main__':
         print("\n" + "="*80)
         print("【模式：筛选因子优化】开始执行筛选因子优化（用于排序选股）")
         print("="*80)
-        print(f"过滤因子配置：使用 config.py 中的配置")
+        print("过滤因子配置：使用 config.py 中的配置")
         print(f"前置过滤因子: {[f[0] for f in config.pre_filter_factors]}")
         print(f"后置过滤因子: {[f[0] for f in config.post_filter_factors]}")
         print("="*80)
@@ -792,7 +895,7 @@ if __name__ == '__main__':
         print("="*80)
         print(f"\n汇总CSV文件已保存: {summary_csv_path}")
         print(f"共汇总 {len(summary_df)} 条结果")
-        print(f"按cumulative_net_value倒序排序")
+        print("按cumulative_net_value倒序排序")
         
         # 显示前10名
         print("\n前10名结果:")

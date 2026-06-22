@@ -155,18 +155,18 @@ def update_data_csv(symbol, df, mode='append'):
             existing_df[time_column] = pd.to_datetime(existing_df[time_column])
             df[time_column] = pd.to_datetime(df[time_column])
 
-            # 合并数据，去除重复项
-            mask = df[time_column].isin(existing_df[time_column])
-            new_data = df[~mask]
-            if not new_data.empty:
-                combined_df = pd.concat([existing_df, new_data], ignore_index=True)
-                combined_df = combined_df.drop_duplicates(subset=[time_column], keep='last')  # 保留最新的数据
-                combined_df = combined_df.sort_values(by=time_column)  # 按日期排序
-                # 保存合并后的数据
+            # 合并数据，相同时间戳用新数据覆盖旧数据
+            combined_df = pd.concat([existing_df, df], ignore_index=True)
+            combined_df = combined_df.drop_duplicates(subset=[time_column], keep='last')  # 保留新数据（新数据在后面）
+            combined_df = combined_df.sort_values(by=time_column).reset_index(drop=True)
+            
+            # 计算更新的数据量
+            new_count = len(combined_df) - len(existing_df)
+            updated_count = len(df[df[time_column].isin(existing_df[time_column])])
+            
+            if new_count > 0 or updated_count > 0:
                 combined_df.to_csv(csv_file_path, index=False)
-
-                safe_print(f"已更新：{symbol}的{len(new_data)} 条数据，现有 {len(combined_df)} 条记录")
-                safe_print(f"数据已更新到：{csv_file_path}")
+                safe_print(f"已更新：{symbol} 新增 {new_count} 条，覆盖 {updated_count} 条，现有 {len(combined_df)} 条记录")
                 return combined_df
             else:
                 safe_print(str(symbol) + "没有新数据")
@@ -261,7 +261,7 @@ def main():
 
     # 打印汇总信息
     safe_print("\n" + "=" * 60)
-    safe_print(f"数据获取完成！")
+    safe_print("数据获取完成！")
     safe_print(f"成功: {success_count} 个基金")
     safe_print(f"跳过: {skip_count} 个基金")
     safe_print(f"错误: {error_count} 个基金")

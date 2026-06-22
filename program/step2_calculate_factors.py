@@ -182,19 +182,6 @@ def calc_factors(config_module):
     screening_factors = config_module.factor_config.get('screening_factors', [])
     post_filter_factors = config_module.factor_config.get('post_filter_factors', [])
 
-    holding_period = config_module.holding_period if hasattr(config_module, 'holding_period') else 10
-
-    if isinstance(holding_period, int) or isinstance(holding_period, float):
-        period_days = int(holding_period)
-    elif holding_period == '1D':
-        period_days = 1
-    elif holding_period == '1W':
-        period_days = 7
-    elif holding_period == '1M':
-        period_days = 30
-    else:
-        period_days = 10
-
     for symbol, df in tqdm(fund_data.items(), desc="计算因子", unit="只"):
         try:
             df = pre_filter(df, pre_filter_factors)
@@ -202,18 +189,16 @@ def calc_factors(config_module):
             df = factor_calculation(df, screening_factors)
             df = post_filtering(df, post_filter_factors)
 
-            if 'daily_change' in df.columns:
-                df['下周期每天涨跌幅'] = None
-
-                if len(df) > period_days:
-                    daily_changes_array = df['daily_change'].values
-                    for i in range(len(df) - period_days):
-                        future_changes = daily_changes_array[i+1:i+period_days+1]
-                        df.iloc[i, df.columns.get_loc('下周期每天涨跌幅')] = ','.join(map(str, future_changes))
-
-                df['下日_开盘买入涨跌幅'] = df['daily_change'].shift(-1)
-                df['下日_是否交易'] = 1
-                df['下日_开盘涨停'] = False
+            # 修复 P0-01: 删除所有基于未来数据的派生列
+            # - 下周期每天涨跌幅: 使用了 i+1..i+period_days 的未来数据
+            # - 下日_开盘买入涨跌幅: 来自 daily_change.shift(-1)
+            # - 下日_是否交易 / 下日_开盘涨停: 同上链路的衍生列
+            # 这些列在历史回测/调参工具中曾被误用为特征，会导致未来函数泄漏，
+            # 且 HDF 缓存一旦写入就长期污染下游所有调参与回测结果。
+            future_columns = ['下周期每天涨跌幅', '下日_开盘买入涨跌幅', '下日_是否交易', '下日_开盘涨停']
+            for col in future_columns:
+                if col in df.columns:
+                    df = df.drop(columns=[col])
 
             fund_data[symbol] = df
 

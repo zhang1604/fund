@@ -3,6 +3,22 @@
 定义前置过滤因子、筛选因子和后置过滤因子
 """
 
+import os
+
+# 修复 P1-07: 集中从 config_base 取回测窗口
+from config_base import (
+    BACKTEST_START_DATE,
+    BACKTEST_END_DATE,
+    DATA_START_DATE,
+    INITIAL_CAPITAL,
+    LEVERAGE,
+    SPOT_COMMISSION,
+    get_webhook_url,
+    assert_window_sane,
+)
+# 修复 P2-02: 自动推导 min_kline_num
+from program.utils.factor_window import compute_min_kline_num
+
 # ====================================================================================================
 # 因子配置
 # ====================================================================================================
@@ -17,7 +33,7 @@
 # 支持的操作符: >, >=, <, <=, ==, !=
 pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
-    ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
+    # ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
     # ('SVWapBias', 21, 'pct:<70', False),  # 保留收盘价排名前50%的数据
     # ('AvgAmount_Filter', (6, 800*10000), 'val:>=1', True),  
@@ -35,13 +51,14 @@ screening_factors = [
     # ('9_SharpeMomentum', False, 20, 0.5),
     # ('ADX', False, 20, 1),
     # ('AO', False, 15, 1),
-        ('AO', False, (6,50), 1),
+    #     ('AO', False, (6,50), 1),
+    # ('AdxVolWaves', True, 19, 1),
 
     # ('ATR', False, 20, 0.5),
     # ('AdxMinus', False, 14, 0.5),
     # ('AdxPlus', False, 14, 0.5),
-    # ('AdxVolWaves', False, 20, 0.5),
-    # ('Alpha006', False, 20, 0.5),
+    # ('AdxVolWaves', True, 52, 1),
+    ('Alpha_factors.Alpha_014', True, 20, 1),
     # ('Alpha101', False, 20, 0.5),
     # ('AmtShk', False, (5, 20), 0.5),  # 需要2个参数，作为元组传入
     # ('Amv', False, 20, 0.5),
@@ -167,7 +184,7 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    ('NATR_Pct', 20, 'pct:<40', True),  # 保留收盘价排名前50%的数据
+    # ('NATR_Pct', 20, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
@@ -189,7 +206,7 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 5,  # 持仓周期（天数）
+    'holding_period': 30,  # 持仓周期（天数）
     'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
     'offset_list': [0],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
@@ -203,9 +220,11 @@ holding_config = {
 # ====================================================================================================
 
 backtest_time_config = {
-    'start_date': '2021-01-13',  # 回测开始时间，与data_config.start_date保持一致以确保基准曲线从同一起点开始
-    'end_date': '2025-12-31',  # 回测结束时间，step1中data_wrangling会从该日期开始加载数据
+    # 修复 P1-07: 窗口集中到 config_base
+    'start_date': BACKTEST_START_DATE,
+    'end_date': BACKTEST_END_DATE,
 }
+assert_window_sane(backtest_time_config['start_date'], backtest_time_config['end_date'])
 
 # ====================================================================================================
 # 数据配置
@@ -216,7 +235,7 @@ data_config = {
     # 'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_data中获取数据路径
     'fund_path': 'data/fund-in-candle-csv',  # 基金数据路径
 
-    'start_date': '2020-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
+    'start_date': DATA_START_DATE,  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
 
     # 'fund_type': ['股票型', '债券型', '货币型'],  # 基金类型筛选（支持单个字符串或列表）.step1中加载数据时过滤
     'fund_type': ['股票型'],  # 基金类型筛选（支持单个字符串或列表，如：'股票型' 或 ['股票型', '债券型']）
@@ -225,7 +244,10 @@ data_config = {
     'black_list': [],  # 基金交易拉黑名单，step1中data_wrangling中过滤
 
     # 注意计算数量，不然会倒置清洗数据后，没有基金数据
-    'min_kline_num': 250 * 3,  # 最少上市天数（不满该K线根数的基金剔除），step1中data_wrangling中过滤
+    # 修复 P2-02: 不再硬编码 250*1, 而是基于本配置启用的因子窗口动态推导
+    'min_kline_num': compute_min_kline_num(
+        [name for name, *_ in pre_filter_factors + screening_factors + post_filter_factors]
+    ),
 }
 
 # ====================================================================================================
@@ -259,8 +281,10 @@ output_config = {
 # ====================================================================================================
 
 notification_config = {
-    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b6111cb8-c06c-4bcb-a2fa-94d9993248fa', 
-     # 企业微信机器人webhook地址
+    # 修复 P0-02: Webhook 凭据从硬编码迁移到环境变量，避免入库泄露。
+    # 旧硬编码: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b6111cb8-c06c-4bcb-a2fa-94d9993248fa
+    # 该凭据已假定泄露，请尽快在企业微信群机器人管理界面 Disable/删除并重发。
+    'webhook_url': os.environ.get('WECHAT_WEBHOOK_URL', ''),
 }
 
 # ====================================================================================================

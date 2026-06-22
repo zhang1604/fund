@@ -3,21 +3,35 @@ Alarm 主程序
 每天定时获取数据、计算选基、发送通知
 """
 
-from re import T
+# 修复 P1-03: 全部 import 集中到文件顶部，移除函数内部 import 与重复 import
+from pathlib import Path
 import warnings
 import os
-import pandas as pd
-from datetime import datetime, time
-import schedule
-import time as time_module
-import importlib
 import sys
 import glob
+import time as time_module
+import importlib
 import importlib.util
+from datetime import datetime
+import pandas as pd
+import schedule
 
-os.makedirs(r'D:\TraeCode\基金轮动\data\logs', exist_ok=True)
+import config
+from program.step1_prepare_data import prepare_data
+from program.step2_calculate_factors import calc_factors
+from program.step3_select_fund import select_funds
+from program.utils.wechat_notifier import WeChatNotifier
+from program.utils.get_fund_in_data_ths import main as get_fund_in_data_main
+import program.utils.get_fund_in_data_ths as get_fund_in_data_module
 
-TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+# 修复 P0-03: 跨平台目录准备
+# 旧实现硬编码 `D:\TraeCode\基金轮动\data\logs`，Linux 部署必然 FileNotFoundError。
+# 改为基于 __file__ 的相对路径，兼容 Windows / macOS / Linux。
+BASE_DIR = Path(__file__).parent.resolve()
+LOG_DIR = BASE_DIR / 'data' / 'logs'
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [
@@ -34,15 +48,6 @@ def get_all_config_files():
             module_name = os.path.basename(file_path)[:-3]
             config_files.append((module_name, file_path))
     return config_files
-
-import config
-import pandas as pd
-from program.step1_prepare_data import prepare_data
-from program.step2_calculate_factors import calc_factors
-from program.step3_select_fund import select_funds
-from program.utils.wechat_notifier import WeChatNotifier
-from program.utils.get_fund_in_data_ths import main as get_fund_in_data_main
-import program.utils.get_fund_in_data_ths as get_fund_in_data_module
 
 def set_test_mode():
     """设置测试模式到数据获取模块"""

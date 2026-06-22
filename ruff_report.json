@@ -1,0 +1,2145 @@
+[
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 14,
+      "row": 38
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 38
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 38,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 39
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 39
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 39,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 20,
+      "row": 39
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 40
+          },
+          "location": {
+            "column": 1,
+            "row": 39
+          }
+        }
+      ],
+      "message": "Remove definition: `pd`"
+    },
+    "location": {
+      "column": 18,
+      "row": 39
+    },
+    "message": "Redefinition of unused `pd` from line 9: `pd` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 39,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 52,
+      "row": 40
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 40
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 40,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 57,
+      "row": 41
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 41
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 41,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 51,
+      "row": 42
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 42
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 42,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 57,
+      "row": 43
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 43
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 43,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 77,
+      "row": 44
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 44
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 44,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 69,
+      "row": 45
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 45
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 45,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 35,
+      "row": 97
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"成功获取资金曲线和持仓数据\"",
+          "end_location": {
+            "column": 35,
+            "row": 97
+          },
+          "location": {
+            "column": 19,
+            "row": 97
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 19,
+      "row": 97
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 97,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 39,
+      "row": 195
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\alarm.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"成功获取资金曲线和持仓数据\"",
+          "end_location": {
+            "column": 39,
+            "row": 195
+          },
+          "location": {
+            "column": 23,
+            "row": 195
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 23,
+      "row": 195
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 195,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 30,
+      "row": 90
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\backtest.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\\n成功获取资金曲线数据\"",
+          "end_location": {
+            "column": 30,
+            "row": 90
+          },
+          "location": {
+            "column": 15,
+            "row": 90
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 90
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 90,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "E741",
+    "end_location": {
+      "column": 9,
+      "row": 51
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\AO.py",
+    "fix": null,
+    "location": {
+      "column": 8,
+      "row": 51
+    },
+    "message": "Ambiguous variable name: `l`",
+    "name": "ambiguous-variable-name",
+    "noqa_row": 51,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/ambiguous-variable-name"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 35
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\AdxMinus.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 35
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 35,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\AdxMinus.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 35
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\AdxPlus.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 35
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 35,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\AdxPlus.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 42
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Boll.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 42
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 42,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 43
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Boll.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 43
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 43,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Cmo.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Cmo.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 44
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Ichimoku.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 44
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 44,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 45
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Ichimoku.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 45
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 45,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\MaSlope.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 50,
+      "row": 37
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\MaSlope.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 37
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 37,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 35
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\NatGator.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 35
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 35,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\ResidualVolatility.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\ResidualVolatility.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Rsi.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 45
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\TMV.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 45
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 45,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 46
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\TMV.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 46
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 46,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Trend_score.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Trend_score.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Trend_score2.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Trend_score2.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\Vr.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 35
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\cdyh-Vatsm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 35
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 35,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\cdyh-Vatsm.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 19,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\roc.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 20,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\factors\\roc.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 28,
+      "row": 78
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step1_prepare_data.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\\n 🌀 开始数据清洗...\"",
+          "end_location": {
+            "column": 28,
+            "row": 78
+          },
+          "location": {
+            "column": 11,
+            "row": 78
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 11,
+      "row": 78
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 78,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 48,
+      "row": 938
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step3_select_fund.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\"",
+          "end_location": {
+            "column": 48,
+            "row": 938
+          },
+          "location": {
+            "column": 45,
+            "row": 938
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 45,
+      "row": 938
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 938,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 24,
+      "row": 1041
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step3_select_fund.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\"",
+          "end_location": {
+            "column": 24,
+            "row": 1041
+          },
+          "location": {
+            "column": 21,
+            "row": 1041
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 21,
+      "row": 1041
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 1041,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 24,
+      "row": 1076
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step3_select_fund.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\"",
+          "end_location": {
+            "column": 24,
+            "row": 1076
+          },
+          "location": {
+            "column": 21,
+            "row": 1076
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 21,
+      "row": 1076
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 1076,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 31,
+      "row": 1077
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step3_select_fund.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"📊 绩效统计:\"",
+          "end_location": {
+            "column": 31,
+            "row": 1077
+          },
+          "location": {
+            "column": 21,
+            "row": 1077
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 21,
+      "row": 1077
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 1077,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 63,
+      "row": 742
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\step4_simulate_performance.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "'capital_curve.png'",
+          "end_location": {
+            "column": 63,
+            "row": 742
+          },
+          "location": {
+            "column": 43,
+            "row": 742
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 43,
+      "row": 742
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 742,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 26,
+      "row": 248
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\utils\\get_fund_in_data_tdx.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"数据获取完成！\"",
+          "end_location": {
+            "column": 26,
+            "row": 248
+          },
+          "location": {
+            "column": 16,
+            "row": 248
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 16,
+      "row": 248
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 248,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 26,
+      "row": 264
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\program\\utils\\get_fund_in_data_ths.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"数据获取完成！\"",
+          "end_location": {
+            "column": 26,
+            "row": 264
+          },
+          "location": {
+            "column": 16,
+            "row": 264
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 16,
+      "row": 264
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 264,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 44,
+      "row": 79
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\strategy\\ATR_AO_NATR_Pct.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "'data/fund-in-candle-csv'",
+          "end_location": {
+            "column": 44,
+            "row": 79
+          },
+          "location": {
+            "column": 18,
+            "row": 79
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 18,
+      "row": 79
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 79,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 44,
+      "row": 75
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\strategy\\SVWapBias_CciBiasDiff_ATR.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "'data/fund-in-candle-csv'",
+          "end_location": {
+            "column": 44,
+            "row": 75
+          },
+          "location": {
+            "column": 18,
+            "row": 75
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 18,
+      "row": 75
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 75,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 44,
+      "row": 75
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\strategy\\TMV_ER_KDJJ_多头止盈.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "'data/fund-in-candle-csv'",
+          "end_location": {
+            "column": 44,
+            "row": 75
+          },
+          "location": {
+            "column": 18,
+            "row": 75
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 18,
+      "row": 75
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 75,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 31,
+      "row": 217
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\test_alpha_factors.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "'  错误类型分布:'",
+          "end_location": {
+            "column": 31,
+            "row": 217
+          },
+          "location": {
+            "column": 19,
+            "row": 217
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 19,
+      "row": 217
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 217,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 14,
+      "row": 34
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 34
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 34,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 72,
+      "row": 35
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 35
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 35,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 52,
+      "row": 36
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 30,
+      "row": 790
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"使用前置过滤条件\"",
+          "end_location": {
+            "column": 30,
+            "row": 790
+          },
+          "location": {
+            "column": 19,
+            "row": 790
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 19,
+      "row": 790
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 790,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 25,
+      "row": 807
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\\nIC统计:\"",
+          "end_location": {
+            "column": 25,
+            "row": 807
+          },
+          "location": {
+            "column": 15,
+            "row": 807
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 807
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 807,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 25,
+      "row": 856
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"开始多因子分析\"",
+          "end_location": {
+            "column": 25,
+            "row": 856
+          },
+          "location": {
+            "column": 15,
+            "row": 856
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 856
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 856,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 30,
+      "row": 858
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"使用前置过滤条件\"",
+          "end_location": {
+            "column": 30,
+            "row": 858
+          },
+          "location": {
+            "column": 19,
+            "row": 858
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 19,
+      "row": 858
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 858,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 4,
+      "row": 1034
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\"\"\r\n<!DOCTYPE html>\r\n<html lang=\"zh-CN\">\r\n<head>\r\n    <meta charset=\"UTF-8\">\r\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\r\n    <title>多因子综合分析报告</title>\r\n    <style>\r\n        body {\r\n            font-family: 'Microsoft YaHei', Arial, sans-serif;\r\n            margin: 20px;\r\n            background-color: #f5f5f5;\r\n        }\r\n        .container {\r\n            max-width: 1400px;\r\n            margin: 0 auto;\r\n            background-color: white;\r\n            padding: 30px;\r\n            border-radius: 10px;\r\n            box-shadow: 0 2px 10px rgba(0,0,0,0.1);\r\n        }\r\n        h1 {\r\n            color: #333;\r\n            text-align: center;\r\n            border-bottom: 3px solid #4CAF50;\r\n            padding-bottom: 10px;\r\n        }\r\n        h2 {\r\n            color: #555;\r\n            margin-top: 30px;\r\n        }\r\n        table {\r\n            width: 100%;\r\n            border-collapse: collapse;\r\n            margin: 20px 0;\r\n        }\r\n        th, td {\r\n            border: 1px solid #ddd;\r\n            padding: 12px;\r\n            text-align: center;\r\n        }\r\n        th {\r\n            background-color: #4CAF50;\r\n            color: white;\r\n        }\r\n        tr:nth-child(even) {\r\n            background-color: #f2f2f2;\r\n        }\r\n        .positive {\r\n            color: green;\r\n            font-weight: bold;\r\n        }\r\n        .negative {\r\n            color: red;\r\n            font-weight: bold;\r\n        }\r\n        .factor-link {\r\n            color: #4CAF50;\r\n            text-decoration: none;\r\n        }\r\n        .factor-link:hover {\r\n            text-decoration: underline;\r\n        }\r\n        .timestamp {\r\n            text-align: right;\r\n            color: #999;\r\n            font-size: 12px;\r\n            margin-top: 30px;\r\n        }\r\n    </style>\r\n</head>\r\n<body>\r\n    <div class=\"container\">\r\n        <h1>多因子综合分析报告</h1>\r\n        \r\n        <h2>一、因子对比</h2>\r\n        <table>\r\n            <tr>\r\n                <th>因子</th>\r\n                <th>IC均值</th>\r\n                <th>ICIR</th>\r\n                <th>IC正占比</th>\r\n                <th>多空收益</th>\r\n                <th>详细报告</th>\r\n            </tr>\r\n\"\"\"",
+          "end_location": {
+            "column": 4,
+            "row": 1034
+          },
+          "location": {
+            "column": 24,
+            "row": 949
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 24,
+      "row": 949
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 1034,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 4,
+      "row": 1083
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool1_factor_analysis.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\"\"\r\n        <h2>三、因子相关性矩阵</h2>\r\n        <table>\r\n            <tr>\r\n                <th>因子</th>\r\n\"\"\"",
+          "end_location": {
+            "column": 4,
+            "row": 1083
+          },
+          "location": {
+            "column": 29,
+            "row": 1078
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 29,
+      "row": 1078
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 1083,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 14,
+      "row": 24
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 24
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 24,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 52,
+      "row": 25
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 25
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 25,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 72,
+      "row": 26
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 26
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 26,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 51,
+      "row": 27
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 27
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 27,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 74,
+      "row": 28
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 28
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 28,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 24,
+      "row": 78
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"数据加载完成\"",
+          "end_location": {
+            "column": 24,
+            "row": 78
+          },
+          "location": {
+            "column": 15,
+            "row": 78
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 78
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 78,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 32,
+      "row": 259
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"  评估失败\"",
+          "end_location": {
+            "column": 32,
+            "row": 259
+          },
+          "location": {
+            "column": 23,
+            "row": 259
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 23,
+      "row": 259
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 259,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 25,
+      "row": 411
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"\\n详细指标:\"",
+          "end_location": {
+            "column": 25,
+            "row": 411
+          },
+          "location": {
+            "column": 15,
+            "row": 411
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 411
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 411,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 42,
+      "row": 798
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"筛选因子配置：使用 config.py 中的配置\"",
+          "end_location": {
+            "column": 42,
+            "row": 798
+          },
+          "location": {
+            "column": 15,
+            "row": 798
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 798
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 798,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 42,
+      "row": 843
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"过滤因子配置：使用 config.py 中的配置\"",
+          "end_location": {
+            "column": 42,
+            "row": 843
+          },
+          "location": {
+            "column": 15,
+            "row": 843
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 843
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 843,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 43,
+      "row": 898
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool2_factors_search.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"按cumulative_net_value倒序排序\"",
+          "end_location": {
+            "column": 43,
+            "row": 898
+          },
+          "location": {
+            "column": 15,
+            "row": 898
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 898
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 898,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 14,
+      "row": 28
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 28
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 28,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 57,
+      "row": 29
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 29
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 78,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 74,
+      "row": 31
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 31
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 31,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 45,
+      "row": 211
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"开始优化持仓周期参数 (holding_period)\"",
+          "end_location": {
+            "column": 45,
+            "row": 211
+          },
+          "location": {
+            "column": 15,
+            "row": 211
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 211
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 211,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 52,
+      "row": 259
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"开始优化最大持仓基金数量参数 (max_holding_count)\"",
+          "end_location": {
+            "column": 52,
+            "row": 259
+          },
+          "location": {
+            "column": 15,
+            "row": 259
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 259
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 259,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 49,
+      "row": 304
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"开始优化资金重新分配参数 (reallocate_funds)\"",
+          "end_location": {
+            "column": 49,
+            "row": 304
+          },
+          "location": {
+            "column": 15,
+            "row": 304
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 304
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 304,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 46,
+      "row": 351
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool3_param_optimizer.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"开始优化调仓起始偏移天数参数 (offset_list)\"",
+          "end_location": {
+            "column": 46,
+            "row": 351
+          },
+          "location": {
+            "column": 15,
+            "row": 351
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 15,
+      "row": 351
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 351,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 14,
+      "row": 30
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool4_bayesian_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 30
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 30,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 91,
+      "row": 31
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool4_bayesian_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 31
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 31,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 78,
+      "row": 32
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool4_bayesian_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 32
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 32,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 74,
+      "row": 33
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool4_bayesian_optimizer.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 33
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 33,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F541",
+    "end_location": {
+      "column": 32,
+      "row": 540
+    },
+    "filename": "D:\\TraeCode\\基金轮动\\tools\\tool4_bayesian_optimizer.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "\"预计算因子数据已保存\"",
+          "end_location": {
+            "column": 32,
+            "row": 540
+          },
+          "location": {
+            "column": 19,
+            "row": 540
+          }
+        }
+      ],
+      "message": "Remove extraneous `f` prefix"
+    },
+    "location": {
+      "column": 19,
+      "row": 540
+    },
+    "message": "f-string without any placeholders",
+    "name": "f-string-missing-placeholders",
+    "noqa_row": 540,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/f-string-missing-placeholders"
+  }
+]

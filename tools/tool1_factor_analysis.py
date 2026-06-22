@@ -787,7 +787,7 @@ class FactorAnalyzer:
         print(f"\n{'='*60}")
         print(f"开始分析因子: {factor_name}_{factor_param}")
         if use_pre_filter:
-            print(f"使用前置过滤条件")
+            print("使用前置过滤条件")
         print(f"{'='*60}")
         
         # 提取因子数据
@@ -804,7 +804,7 @@ class FactorAnalyzer:
         factor_col = f'{factor_name}_{factor_param}'
         ic_stats = self.calculate_ic(factor_df, factor_col)
         
-        print(f"\nIC统计:")
+        print("\nIC统计:")
         print(f"  IC均值: {ic_stats['IC_mean']:.4f}")
         print(f"  IC标准差: {ic_stats['IC_std']:.4f}")
         print(f"  ICIR: {ic_stats['ICIR']:.4f}")
@@ -853,9 +853,9 @@ class FactorAnalyzer:
         dict: 多因子分析结果
         """
         print(f"\n{'='*60}")
-        print(f"开始多因子分析")
+        print("开始多因子分析")
         if use_pre_filter:
-            print(f"使用前置过滤条件")
+            print("使用前置过滤条件")
         print(f"{'='*60}")
         
         results = {}
@@ -946,7 +946,7 @@ class FactorAnalyzer:
         print(f"因子对比排序CSV文件已保存: {csv_path}")
         
         # 生成HTML报告
-        html_content = f"""
+        html_content = """
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -954,67 +954,67 @@ class FactorAnalyzer:
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>多因子综合分析报告</title>
     <style>
-        body {{
+        body {
             font-family: 'Microsoft YaHei', Arial, sans-serif;
             margin: 20px;
             background-color: #f5f5f5;
-        }}
-        .container {{
+        }
+        .container {
             max-width: 1400px;
             margin: 0 auto;
             background-color: white;
             padding: 30px;
             border-radius: 10px;
             box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-        }}
-        h1 {{
+        }
+        h1 {
             color: #333;
             text-align: center;
             border-bottom: 3px solid #4CAF50;
             padding-bottom: 10px;
-        }}
-        h2 {{
+        }
+        h2 {
             color: #555;
             margin-top: 30px;
-        }}
-        table {{
+        }
+        table {
             width: 100%;
             border-collapse: collapse;
             margin: 20px 0;
-        }}
-        th, td {{
+        }
+        th, td {
             border: 1px solid #ddd;
             padding: 12px;
             text-align: center;
-        }}
-        th {{
+        }
+        th {
             background-color: #4CAF50;
             color: white;
-        }}
-        tr:nth-child(even) {{
+        }
+        tr:nth-child(even) {
             background-color: #f2f2f2;
-        }}
-        .positive {{
+        }
+        .positive {
             color: green;
             font-weight: bold;
-        }}
-        .negative {{
+        }
+        .negative {
             color: red;
             font-weight: bold;
-        }}
-        .factor-link {{
+        }
+        .factor-link {
             color: #4CAF50;
             text-decoration: none;
-        }}
-        .factor-link:hover {{
+        }
+        .factor-link:hover {
             text-decoration: underline;
-        }}
-        .timestamp {{
+        }
+        .timestamp {
             text-align: right;
             color: #999;
             font-size: 12px;
             margin-top: 30px;
-        }}
+        }
     </style>
 </head>
 <body>
@@ -1075,7 +1075,7 @@ class FactorAnalyzer:
         
         # 添加相关性矩阵部分
         if corr_matrix is not None and not corr_matrix.empty:
-            html_content += f"""
+            html_content += """
         <h2>三、因子相关性矩阵</h2>
         <table>
             <tr>

@@ -2,6 +2,9 @@
 ATR_AO_NATR_Pct_7.59
 """
 
+import os
+
+
 # ====================================================================================================
 # 因子配置
 # ====================================================================================================
@@ -27,7 +30,8 @@ pre_filter_factors = [
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
 screening_factors = [
-     ('AO', False, (6,50), 1),
+    ('AO', False, (6,50), 1),
+    ('AdxVolWaves', True, 19, 1),
     # ('AO', False, 15 , 1),
    
 ]
@@ -75,7 +79,7 @@ backtest_time_config = {
 data_config = {
     # 'fund_path': r"E:\fund\fund-in-candle-csv-（含货币）",  # 基金数据路径
     # 'fund_path': r"E:\fund\fund-in-candle-csv",  # 基金数据路径,step1中加载数据和get_fund_in_dataz中获取数据路径
-    'fund_path': f'data/fund-in-candle-csv',  # 基金数据路径
+    'fund_path': 'data/fund-in-candle-csv',  # 基金数据路径
 
     'start_date': '2020-01-01',  # 数据获取起始日期，get_fund_in_data.py会从该日期开始获取数据
 
@@ -119,8 +123,8 @@ output_config = {
 # ====================================================================================================
 
 notification_config = {
-    'webhook_url': 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b6111cb8-c06c-4bcb-a2fa-94d9993248fa', 
-     # 企业微信机器人webhook地址
+    # 修复 P0-02: 见 config.py 注释，凭据从硬编码改为环境变量读取。
+    'webhook_url': os.environ.get('WECHAT_WEBHOOK_URL', ''),
 }
 
 # ====================================================================================================

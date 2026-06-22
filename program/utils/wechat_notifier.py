@@ -1,8 +1,13 @@
 import os
+import logging
 import requests
 import json
 import pandas as pd
 from datetime import datetime
+
+# 修复 P1-02: 用 logging.exception 替代 try/except: pass
+# 全局 logger 名空间与项目其它模块保持一致: fund_rotation
+logger = logging.getLogger('fund_rotation')
 
 
 class WeChatNotifier:
@@ -149,27 +154,15 @@ class WeChatNotifier:
 
                         if fund_code in fund_data:
                             df = fund_data[fund_code]
-                            df_date = df[df['date'] == latest_date]
-                            if not df_date.empty and 'close' in df.columns:
-                                close_price = df_date['close'].iloc[0]
+                            if not df.empty and 'close' in df.columns and 'date' in df.columns:
+                                df_sorted = df.sort_values('date').reset_index(drop=True)
+                                last_idx = len(df_sorted) - 1
+                                close_price = df_sorted['close'].iloc[last_idx]
                                 close_price_str = f"{close_price:.3f}"
-                                if 'daily_change' in df_date.columns:
-                                    daily_change = f"{df_date['daily_change'].iloc[0] * 100:.2f}%"
-                                elif len(df) >= 2:
-                                    prev_close = df['close'].iloc[-2]
+                                if last_idx >= 1:
+                                    prev_close = df_sorted['close'].iloc[last_idx - 1]
                                     if prev_close > 0:
                                         daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
-                            else:
-                                df_before = df[df['date'] <= latest_date]
-                                if not df_before.empty and 'close' in df_before.columns:
-                                    close_price = df_before['close'].iloc[-1]
-                                    close_price_str = f"{close_price:.3f}"
-                                    if len(df_before) >= 2 and 'daily_change' in df_before.columns:
-                                        daily_change = f"{df_before['daily_change'].iloc[-1] * 100:.2f}%"
-                                    elif len(df_before) >= 2:
-                                        prev_close = df_before['close'].iloc[-2]
-                                        if prev_close > 0:
-                                            daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
 
                         if fund_code in holdings_detail:
                             detail = holdings_detail[fund_code]
@@ -473,13 +466,13 @@ class WeChatNotifier:
                         
                         if fund_code in fund_data:
                             df = fund_data[fund_code]
-                            if not df.empty and 'close' in df.columns:
-                                close_price = df['close'].iloc[-1]
+                            if not df.empty and 'close' in df.columns and 'date' in df.columns:
+                                df_sorted = df.sort_values('date').reset_index(drop=True)
+                                last_idx = len(df_sorted) - 1
+                                close_price = df_sorted['close'].iloc[last_idx]
                                 close_price_str = f"{close_price:.3f}"
-                                if 'daily_change' in df.columns:
-                                    daily_change = f"{df['daily_change'].iloc[-1] * 100:.2f}%"
-                                elif len(df) >= 2:
-                                    prev_close = df['close'].iloc[-2]
+                                if last_idx >= 1:
+                                    prev_close = df_sorted['close'].iloc[last_idx - 1]
                                     if prev_close > 0:
                                         daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
 
@@ -583,8 +576,8 @@ class WeChatNotifier:
                             if days_total > 0 and cumulative_return != 0:
                                 annual_return = (1 + cumulative_return / 100) ** (365 / days_total) - 1
                                 content += f"- **年化收益率**: {annual_return * 100:.2f}%\n"
-                        except:
-                            pass
+                        except Exception as e:  # 修复 P1-02
+                            logger.exception("计算年化收益率失败: %s", e)
 
                     if len(capital_growth) >= 5:
                         weekly_change = capital_growth['capital'].iloc[-1] / capital_growth['capital'].iloc[-min(5, len(capital_growth))] - 1 if len(capital_growth) >= 5 else 0

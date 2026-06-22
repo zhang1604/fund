@@ -208,7 +208,7 @@ class ParameterOptimizer:
         period_range (list): 持仓周期范围，如 [3, 5, 7, 10, 15, 20]
         """
         print(f"\n{'='*80}")
-        print(f"开始优化持仓周期参数 (holding_period)")
+        print("开始优化持仓周期参数 (holding_period)")
         print(f"搜索范围: {period_range}")
         print(f"{'='*80}")
         
@@ -256,7 +256,7 @@ class ParameterOptimizer:
         count_range (list): 最大持仓数量范围，如 [3, 5, 8, 10, 15, 20]
         """
         print(f"\n{'='*80}")
-        print(f"开始优化最大持仓基金数量参数 (max_holding_count)")
+        print("开始优化最大持仓基金数量参数 (max_holding_count)")
         print(f"搜索范围: {count_range}")
         print(f"{'='*80}")
         
@@ -301,7 +301,7 @@ class ParameterOptimizer:
         优化资金重新分配参数
         """
         print(f"\n{'='*80}")
-        print(f"开始优化资金重新分配参数 (reallocate_funds)")
+        print("开始优化资金重新分配参数 (reallocate_funds)")
         print(f"{'='*80}")
         
         results = []
@@ -348,7 +348,7 @@ class ParameterOptimizer:
         offset_range (list): 偏移天数范围，如 [0, 1, 2, 3, 4]
         """
         print(f"\n{'='*80}")
-        print(f"开始优化调仓起始偏移天数参数 (offset_list)")
+        print("开始优化调仓起始偏移天数参数 (offset_list)")
         print(f"搜索范围: {offset_range}")
         print(f"{'='*80}")
         

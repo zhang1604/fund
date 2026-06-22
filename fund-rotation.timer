@@ -1,10 +1,20 @@
 [Unit]
 Description=Daily Fund Rotation Strategy Timer
 Requires=fund-rotation.service
+# 修复 P2-09: 定时器自身失败时（如 OnCalendar 解析失败）也走同样的失败通道
+OnFailure=notify-failure@%n.service
 
 [Timer]
 OnCalendar=*-*-* 08:00:00 Asia/Shanghai
+# 修复 P2-09: 防止错过多次调度后雪崩式补跑，同时保证断电/休眠恢复后能补最近一次
 Persistent=true
+# 修复 P2-09: 8 点整点触发容易在多机部署中形成雷暴，加 5 分钟随机抖动
+RandomizedDelaySec=300
+# 修复 P2-09: 允许最多 1 分钟的轻微漂移，避免 systemd 因 clock skew 频繁跳过
+AccuracySec=60s
+# 修复 P2-09: 开机后 1 分钟若错过今日 8 点，可立即补跑一次
+OnBootSec=1min
+Unit=fund-rotation.service
 
 [Install]
 WantedBy=timers.target

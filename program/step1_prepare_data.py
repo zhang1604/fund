@@ -75,7 +75,7 @@ def data_wrangling(fund_data, config_module):
     Returns:
     dict: 清洗后的基金数据字典
     """
-    print(f"\n 🌀 开始数据清洗...")
+    print("\n 🌀 开始数据清洗...")
     print(f"🧮 清洗前基金数量: {len(fund_data)} 只")
 
     cleaned_data = {}

@@ -17,3 +17,8 @@ factors/__pycache__/
 .trae/
 .idea/
 
+# 修复 P0-02: 忽略本地 .env，避免 Webhook 凭据入库
+.env
+.env.local
+.env.*.local
+

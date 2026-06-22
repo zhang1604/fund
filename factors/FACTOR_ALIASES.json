@@ -1,0 +1,16 @@
+{
+  "_comment": "修复 P1-05: 因子库中文文件名的 ASCII 别名映射。",
+  "_usage": "importlib.import_module 仍走中文文件名; 流水线若要按 ASCII 名引用, 查此表。",
+  "_history": "1) 删除 factors/Volatility​​.py 中的零宽空格 (U+200B x 2) -> factors/Volatility.py  2) 删除 factors/Z-CCI_EMA (1).py (与 Z-CCI_EMA.py MD5 完全一致)",
+  "ASCII_to_native": {
+    "Volatility": "Volatility.py",
+    "Z-CCI-EMA-dup-removed": null
+  },
+  "forbidden_chars": [
+    "\\u200b", "\\u200c", "\\u200d", "\\u2060", "\\ufeff"
+  ],
+  "renames_done": [
+    {"from": "Volatility\\u200b\\u200b.py", "to": "Volatility.py", "reason": "含零宽空格, 跨平台引用困难"},
+    {"from": "Z-CCI_EMA (1).py", "to": null, "reason": "与 Z-CCI_EMA.py MD5 完全一致, 删除副本"}
+  ]
+}

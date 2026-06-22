@@ -18,6 +18,7 @@ import numpy as np
 import os
 import sys
 import importlib
+import logging
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
@@ -59,14 +60,14 @@ SEARCH_SPACE = {
         'enable': True,
         'type': 'int',
         'low': 3,
-        'high': 30,
+        'high': 10,
         'step': 1,
     },
     'max_holding_count': {
         'enable': True,
         'type': 'int',
         'low': 2,
-        'high': 10,
+        'high': 5,
         'step': 1,
     },
     'offset': {
@@ -97,7 +98,7 @@ SEARCH_SPACE = {
 # ====================================================================================================
 
 # 筛选因子默认配置
-DEFAULT_SF_ENABLE = True  # 默认启用筛选因子
+DEFAULT_SF_ENABLE = False  # 默认启用筛选因子
 DEFAULT_SF_ASCENDING_CHOICES = [False, True]  # 默认排序方向选项：False=降序(值越大越好)，True=升序(值越小越好)
 DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
 MAX_SF_COMBINATION_COUNT = 2  # 筛选因子最多选几个因子组合
@@ -152,81 +153,81 @@ def _build_sf_combinations():
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    'ER': (5, 50, 5),
-    'PctChange': (5, 60, 5),
-    'PctChangeMax': (5, 60, 5),
-    'MaSlope': (10, 60, 5),
-    'MACDDif': (5, 40, 5),
-    'AO': (5, 30, 5),
-    'Rsi': (5, 30, 5),
-    'Cmo': (10, 30, 5),
-    'Ichimoku': (20, 60, 5),
-    'TMV': (10, 40, 5),
-    'Trend_score': (10, 60, 5),
-    'Trend_score2': (10, 60, 5),
-    'Ema7Slope': (5, 30, 5),
-    '9_SharpeMomentum': (5, 30, 5),
-    'GainLossRatio': (5, 30, 5),
-    'Alpha101': (10, 40, 5),
-    'BOP': (10, 30, 5),
-    'MarketVolumeGrowth': (5, 30, 5),
-    'SVWapBias': (10, 40, 5),
-    'VWapBias_Optimized': (10, 40, 5),
-    'roc': (5, 30, 5),
-    '多头止盈': (5, 30, 5),
+    # 'ER': (5, 50, 5),
+    # 'PctChange': (5, 60, 5),
+    # 'PctChangeMax': (5, 60, 5),
+    # 'MaSlope': (10, 60, 5),
+    # 'MACDDif': (5, 40, 5),
+    # 'AO': (5, 30, 5),
+    # 'Rsi': (5, 30, 5),
+    # 'Cmo': (10, 30, 5),
+    # 'Ichimoku': (20, 60, 5),
+    # 'TMV': (10, 40, 5),
+    # 'Trend_score': (10, 60, 5),
+    # 'Trend_score2': (10, 60, 5),
+    # 'Ema7Slope': (5, 30, 5),
+    # '9_SharpeMomentum': (5, 30, 5),
+    # 'GainLossRatio': (5, 30, 5),
+    # 'Alpha101': (10, 40, 5),
+    # 'BOP': (10, 30, 5),
+    # 'MarketVolumeGrowth': (5, 30, 5),
+    # 'SVWapBias': (10, 40, 5),
+    # 'VWapBias_Optimized': (10, 40, 5),
+    # 'roc': (5, 30, 5),
+    # '多头止盈': (5, 30, 5),
 
-    # === 超买超卖类 ===
-    'KdjJ': (5, 30, 5),
-    'Cci': (10, 40, 5),
-    'Cci_EMA': (10, 40, 5),
-    'CciBiasDiff': (10, 40, 5),
-    'CciBiasRatio': (10, 40, 5),
-    'Cci_v3': (5, 50, 5),
-    'Cci_v4': (5, 50, 5),
-    'Cci_v5': (5, 50, 5),
-    'Z-CCI_EMA': (10, 40, 5),
-    'BearishComposite': (10, 40, 5),
-    'BearishCompositeSingle': (10, 40, 5),
-    'Dmom': (10, 40, 5),
-    'Hdd': (10, 40, 5),
-    'Kdj': (5, 30, 5),
+    # # === 超买超卖类 ===
+    # 'KdjJ': (5, 30, 5),
+    # 'Cci': (10, 40, 5),
+    # 'Cci_EMA': (10, 40, 5),
+    # 'CciBiasDiff': (10, 40, 5),
+    # 'CciBiasRatio': (10, 40, 5),
+    # 'Cci_v3': (5, 50, 5),
+    # 'Cci_v4': (5, 50, 5),
+    # 'Cci_v5': (5, 50, 5),
+    # 'Z-CCI_EMA': (10, 40, 5),
+    # 'BearishComposite': (10, 40, 5),
+    # 'BearishCompositeSingle': (10, 40, 5),
+    # 'Dmom': (10, 40, 5),
+    # 'Hdd': (10, 40, 5),
+    # 'Kdj': (5, 30, 5),
 
-    # === 趋势强度/波动类 ===
-    'ADX': (10, 40, 5),
-    'AdxPlus': (10, 40, 5),
-    'AdxVolWaves': (10, 40, 5),
-    'ATR': (10, 40, 5),
-    'AtrCloseRatio': (10, 40, 5),
-    'NATR_Pct': (10, 40, 5),
-    'Boll': (10, 40, 5),
-    'Bolling_v1': (10, 40, 5),
-    'BOLL_Width': (10, 40, 5),
-    'Bias': (10, 40, 5),
-    'BiasSma': (10, 40, 5),
+    # # === 趋势强度/波动类 ===
+    # 'ADX': (10, 40, 5),
+    # 'AdxPlus': (10, 40, 5),
+    # 'AdxVolWaves': (10, 40, 5),
+    # 'ATR': (10, 40, 5),
+    # 'AtrCloseRatio': (10, 40, 5),
+    # 'NATR_Pct': (10, 40, 5),
+    # 'Boll': (10, 40, 5),
+    # 'Bolling_v1': (10, 40, 5),
+    # 'BOLL_Width': (10, 40, 5),
+    # 'Bias': (10, 40, 5),
+    # 'BiasSma': (10, 40, 5),
 
-    # === 成交量/流动性类 ===
-    'Alpha006': (10, 40, 5),
-    'Amv': (10, 40, 5),
-    'QuoteVolumeMeanQ': (10, 40, 5),
-    'VolumeUP': (10, 40, 5),
-    'Volume_RS': (10, 40, 5),
-    'UpRatio': (10, 40, 5),
-    'UpTimeRatio': (10, 40, 5),
-    'UpVolRatio': (10, 40, 5),
-    'TurnoverRate': (10, 40, 5),
-    'BreakoutPct': (10, 40, 5),
+    # # === 成交量/流动性类 ===
+    # 'Alpha006': (10, 40, 5),
+    # 'Amv': (10, 40, 5),
+    # 'QuoteVolumeMeanQ': (10, 40, 5),
+    # 'VolumeUP': (10, 40, 5),
+    # 'Volume_RS': (10, 40, 5),
+    # 'UpRatio': (10, 40, 5),
+    # 'UpTimeRatio': (10, 40, 5),
+    # 'UpVolRatio': (10, 40, 5),
+    # 'TurnoverRate': (10, 40, 5),
+    # 'BreakoutPct': (10, 40, 5),
 
-    # === 辅助/复合类 ===
-    'MAAMT': (10, 60, 5),
-    'MA_Alignment': (10, 60, 5),
-    'NatGator': (10, 40, 5),
-    'PctMax': (10, 40, 5),
-    'PSY': (10, 40, 5),
-    'Rejection_Max': (5, 30, 5),
-    'VAB_Peak': (5, 30, 5),
-    'MaxDrawdown': (10, 40, 5),
-    'Drawdown': (10, 40, 5),
-    'ResidualVolatility': (10, 40, 5),
+    # # === 辅助/复合类 ===
+    # 'MAAMT': (10, 60, 5),
+    # 'MA_Alignment': (10, 60, 5),
+    # 'NatGator': (10, 40, 5),
+    # 'PctMax': (10, 40, 5),
+    # 'PSY': (10, 40, 5),
+    # 'Rejection_Max': (5, 30, 5),
+    # 'VAB_Peak': (5, 30, 5),
+    # 'MaxDrawdown': (10, 40, 5),
+    # 'Drawdown': (10, 40, 5),
+    # 'ResidualVolatility': (10, 40, 5),
 }
 
 # ====================================================================================================
@@ -242,65 +243,65 @@ SCREENING_FACTOR_SPACE = {
 # ====================================================================================================
 
 PRE_FILTER_SPACE = {
-    # # === 风险过滤类 ===
-    # 'MaxDrawdown': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'Drawdown': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'ResidualVolatility': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'NATR_Pct': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'AtrCloseRatio': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'Rejection_Max': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['val:==1', 'val:==0'],
-    #     'keep_condition_choices': [False],
-    # },
+    # === 风险过滤类 ===
+    'MaxDrawdown': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [False],
+    },
+    'Drawdown': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [False],
+    },
+    'ResidualVolatility': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [False],
+    },
+    'NATR_Pct': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [False],
+    },
+    'AtrCloseRatio': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [False],
+    },
+    'Rejection_Max': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:==1', 'val:==0'],
+        'keep_condition_choices': [False],
+    },
 
-    # # === 空头信号过滤类 ===
-    # 'BearishCompositeSingle': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
-    #     'keep_condition_choices': [False],
-    # },
-    # 'BearishComposite': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
-    #     'keep_condition_choices': [False],
-    # },
+    # === 空头信号过滤类 ===
+    'BearishCompositeSingle': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+        'keep_condition_choices': [False],
+    },
+    'BearishComposite': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+        'keep_condition_choices': [False],
+    },
 
-    # # === 狂热逃顶过滤 ===
-    # 'VAB_Peak': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['val:==1', 'val:==0'],
-    #     'keep_condition_choices': [False],
-    # },
+    # === 狂热逃顶过滤 ===
+    'VAB_Peak': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:==1', 'val:==0'],
+        'keep_condition_choices': [False],
+    },
 }
 
 # ====================================================================================================
@@ -309,30 +310,132 @@ PRE_FILTER_SPACE = {
 
 POST_FILTER_SPACE = {
     # === 波动性过滤类 ===
-    # 'CciBiasRatioStd': {
-    #     'enable': False,
-    #     'param_choices': [20, 30],
-    #     'rule_choices': ['pct:>20 & <80'],
-    #     'keep_condition_choices': [True],
-    # },
-    # 'ILLIQ': {
-    #     'enable': False,
-    #     'param_choices': [20, 30],
-    #     'rule_choices': ['pct:<80'],
-    #     'keep_condition_choices': [True],
-    # },
-    # 'TurnoverRate': {
-    #     'enable': False,
-    #     'param_choices': [20, 30],
-    #     'rule_choices': ['pct:>20 & <80'],
-    #     'keep_condition_choices': [True],
-    # },
-    # 'VAB_Peak': {
-    #     'enable': False,
-    #     'param_choices': [10, 20, 30],
-    #     'rule_choices': ['val:==0'],
-    #     'keep_condition_choices': [True],
-    # },
+    'CciBiasRatioStd': {
+        'enable': False,
+        'param_choices': [20, 30],
+        'rule_choices': ['pct:>20 & <80'],
+        'keep_condition_choices': [True],
+    },
+    'ILLIQ': {
+        'enable': False,
+        'param_choices': [20, 30],
+        'rule_choices': ['pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'TurnoverRate': {
+        'enable': False,
+        'param_choices': [20, 30],
+        'rule_choices': ['pct:>20 & <80'],
+        'keep_condition_choices': [True],
+    },
+    'VAB_Peak': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:==0'],
+        'keep_condition_choices': [True],
+    },
+
+    # === 风险过滤类 ===
+    'MaxDrawdown': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'Drawdown': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'ResidualVolatility': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'NATR_Pct': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'ATR': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+    'AtrCloseRatio': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+        'keep_condition_choices': [True],
+    },
+
+    # === 空头信号过滤类 ===
+    'BearishCompositeSingle': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70'],
+        'keep_condition_choices': [True],
+    },
+    'BearishComposite': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:<50', 'pct:<70'],
+        'keep_condition_choices': [True],
+    },
+    'Cci': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:>-100', 'val:>0'],
+        'keep_condition_choices': [True],
+    },
+    'CciBiasDiff': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:>0', 'pct:<70'],
+        'keep_condition_choices': [True],
+    },
+    'Rsi': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:<70', 'val:<80'],
+        'keep_condition_choices': [True],
+    },
+    'KdjJ': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['val:<80', 'val:<100'],
+        'keep_condition_choices': [True],
+    },
+
+    # === 成交量/流动性类 ===
+    'QuoteVolumeMeanQ': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:>20'],
+        'keep_condition_choices': [True],
+    },
+    'VolumeUP': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:>20'],
+        'keep_condition_choices': [True],
+    },
+    'UpRatio': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:>30', 'pct:>50'],
+        'keep_condition_choices': [True],
+    },
+    'Amv': {
+        'enable': False,
+        'param_choices': [10, 20, 30],
+        'rule_choices': ['pct:>20', 'pct:>30'],
+        'keep_condition_choices': [True],
+    },
 }
 
 # ====================================================================================================
@@ -416,8 +519,10 @@ class BayesianOptimizer:
                     try:
                         df = signal_func(df, param, col_name)
                         df[col_name] = df[col_name].fillna(0)
-                    except Exception as e:
-                        pass
+                    except Exception as e:  # 修复 P1-02
+                        logging.getLogger('fund_rotation').exception(
+                            "计算因子 %s (param=%s) 失败: %s", factor_name, param, e
+                        )
                 self.fund_data[symbol] = df
 
         self._save_precalculated_factors()
@@ -546,28 +651,24 @@ class BayesianOptimizer:
                     params[param_name] = offset_list[0] if offset_list else 0
 
         # 筛选因子
-        def is_sf_enabled(space):
-            if isinstance(space, tuple):
-                return True
-            return space.get('enable', DEFAULT_SF_ENABLE)
-
         enabled_sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items() if _is_sf_enabled(v)}
         base_screening = self.base_config.factor_config.get('screening_factors', [])
         screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
 
         combos = _build_sf_combinations()
-        combo_labels = [str(i) for i in range(len(combos))]
-        combo_choice = trial.suggest_categorical('sf_combo', combo_labels)
-        combo_idx = int(combo_choice)
-        selected_infos = combos[combo_idx]
+        if combos:
+            combo_labels = [str(i) for i in range(len(combos))]
+            combo_choice = trial.suggest_categorical('sf_combo', combo_labels)
+            combo_idx = int(combo_choice)
+            selected_infos = combos[combo_idx]
 
-        for factor_info in selected_infos:
-            factor_name, param_range, ascending_choices, weight_range = factor_info
-            step = param_range[2] if len(param_range) > 2 else 1
-            param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1], step=step)
-            ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', ascending_choices)
-            weight = trial.suggest_float(f'sf_{factor_name}_weight', weight_range[0], weight_range[1], step=0.1)
-            screening_factors.append((factor_name, ascending, param, weight))
+            for factor_info in selected_infos:
+                factor_name, param_range, ascending_choices, weight_range = factor_info
+                step = param_range[2] if len(param_range) > 2 else 1
+                param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1], step=step)
+                ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', ascending_choices)
+                weight = trial.suggest_float(f'sf_{factor_name}_weight', weight_range[0], weight_range[1], step=0.1)
+                screening_factors.append((factor_name, ascending, param, weight))
 
         params['screening_factors'] = screening_factors
 

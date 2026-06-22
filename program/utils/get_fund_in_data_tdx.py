@@ -245,7 +245,7 @@ def main():
 
     # 打印汇总信息
     safe_print("\n" + "=" * 60)
-    safe_print(f"数据获取完成！")
+    safe_print("数据获取完成！")
     safe_print(f"成功: {success_count} 个基金")
     safe_print(f"跳过: {skip_count} 个基金")
     safe_print(f"错误: {error_count} 个基金")

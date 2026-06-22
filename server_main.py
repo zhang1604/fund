@@ -406,9 +406,9 @@ class FundRotationServer:
                         f"时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
                         f"错误: {str(e)}"
                     )
-            except Exception:
-                pass
-        
+            except Exception as e:  # 修复 P1-02
+                self.logger.exception("发送失败通知时出错: %s", e)
+
         finally:
             end_time = datetime.now()
             duration = end_time - self.start_time
