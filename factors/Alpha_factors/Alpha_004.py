@@ -1,5 +1,8 @@
 import pandas as pd
 import numpy as np
+from factors._fast_ops import (TsRank, DecayLinear, TsArgmax, TsArgmin, TsZscore,
+                                          TsStd, TsMean, TsMax, TsMin, Delay, Delta,
+                                          Mul, Add, Sub, Div)
 
 """
 【挖掘逻辑深度解析】
@@ -27,26 +30,7 @@ def signal(candle_df, param, *args):
     if 'Inst_Net_Buy' not in df.columns:
         df['Inst_Net_Buy'] = 2 * (df['amount'] * 0.5) - df['amount']  # 基金无主动买卖盘，用 amount*0.5 模拟
         
-    # 2. 局部算子定义 (利用闭包，保持文件独立且整洁)
-    def TsRank(x, d): return x.rolling(window=d, min_periods=1).apply(lambda v: pd.Series(v).rank().iloc[-1] / len(v), raw=False)
-    def TsZscore(x, d): return (x - x.rolling(window=d, min_periods=1).mean()) / (x.rolling(window=d, min_periods=1).std(ddof=0) + 1e-9)
-    def TsStd(x, d): return x.rolling(window=d, min_periods=1).std()
-    def TsMean(x, d): return x.rolling(window=d, min_periods=1).mean()
-    def TsMax(x, d): return x.rolling(window=d, min_periods=1).max()
-    def TsMin(x, d): return x.rolling(window=d, min_periods=1).min()
-    def TsArgmax(x, d): return x.rolling(window=d, min_periods=1).apply(lambda v: np.argmax(v), raw=True)
-    def TsArgmin(x, d): return x.rolling(window=d, min_periods=1).apply(lambda v: np.argmin(v), raw=True)
-    def Delay(x, d): return x.shift(d)
-    def Delta(x, d): return x.diff(d)
-    def DecayLinear(x, d):
-        def _decay(v):
-            w = np.arange(1, len(v) + 1)
-            return np.dot(v, w) / w.sum()
-        return x.rolling(window=d, min_periods=1).apply(_decay, raw=True)
-    def Mul(x, y): return x * y
-    def Add(x, y): return x + y
-    def Sub(x, y): return x - y
-    def Div(x, y): return x / y.replace(0, np.nan) if isinstance(y, pd.Series) else x / y
+
 
     # 3. 基础变量映射
     Volume = df['volume']

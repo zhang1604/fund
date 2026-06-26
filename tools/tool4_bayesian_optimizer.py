@@ -17,8 +17,10 @@ import pandas as pd
 import numpy as np
 import os
 import sys
+import io
 import importlib
 import logging
+import contextlib
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
@@ -49,7 +51,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 1000  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 500  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 # ====================================================================================================
 # 搜索空间配置
 # 开启的参数会参与联合优化，关闭的参数使用 config.py 中的默认值
@@ -59,8 +61,8 @@ SEARCH_SPACE = {
     'holding_period': {
         'enable': True,
         'type': 'int',
-        'low': 3,
-        'high': 10,
+        'low': 10,
+        'high': 31,
         'step': 1,
     },
     'max_holding_count': {
@@ -74,7 +76,7 @@ SEARCH_SPACE = {
         'enable': True,
         'type': 'int',
         'low': 0,
-        'high': 10,
+        'high': 30,
         'step': 1,
     },
     'reallocate_funds': {
@@ -100,7 +102,7 @@ SEARCH_SPACE = {
 # 筛选因子默认配置
 DEFAULT_SF_ENABLE = False  # 默认启用筛选因子
 DEFAULT_SF_ASCENDING_CHOICES = [False, True]  # 默认排序方向选项：False=降序(值越大越好)，True=升序(值越小越好)
-DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
+DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.2)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
 MAX_SF_COMBINATION_COUNT = 2  # 筛选因子最多选几个因子组合
 
 _SF_COMBINATIONS = None  # 缓存筛选因子组合，避免重复计算
@@ -153,81 +155,180 @@ def _build_sf_combinations():
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    # 'ER': (5, 50, 5),
-    # 'PctChange': (5, 60, 5),
-    # 'PctChangeMax': (5, 60, 5),
-    # 'MaSlope': (10, 60, 5),
-    # 'MACDDif': (5, 40, 5),
-    # 'AO': (5, 30, 5),
-    # 'Rsi': (5, 30, 5),
-    # 'Cmo': (10, 30, 5),
-    # 'Ichimoku': (20, 60, 5),
-    # 'TMV': (10, 40, 5),
-    # 'Trend_score': (10, 60, 5),
-    # 'Trend_score2': (10, 60, 5),
-    # 'Ema7Slope': (5, 30, 5),
-    # '9_SharpeMomentum': (5, 30, 5),
-    # 'GainLossRatio': (5, 30, 5),
-    # 'Alpha101': (10, 40, 5),
-    # 'BOP': (10, 30, 5),
-    # 'MarketVolumeGrowth': (5, 30, 5),
-    # 'SVWapBias': (10, 40, 5),
-    # 'VWapBias_Optimized': (10, 40, 5),
-    # 'roc': (5, 30, 5),
-    # '多头止盈': (5, 30, 5),
+    'ER': (5, 50, 5),
+    'PctChange': (5, 60, 5),
+    'PctChangeMax': (5, 60, 5),
+    'MaSlope': (10, 60, 5),
+    'MACDDif': (5, 40, 5),
+    'AO': (5, 30, 5),
+    'Rsi': (5, 30, 5),
+    'Cmo': (10, 30, 5),
+    'Ichimoku': (20, 60, 5),
+    'TMV': (10, 40, 5),
+    'Trend_score': (10, 60, 5),
+    'Trend_score2': (10, 60, 5),
+    'Ema7Slope': (5, 30, 5),
+    '9_SharpeMomentum': (5, 30, 5),
+    'GainLossRatio': (5, 30, 5),
+    'Alpha101': (10, 40, 5),
+    'BOP': (10, 30, 5),
+    'MarketVolumeGrowth': (5, 30, 5),
+    'SVWapBias': (10, 40, 5),
+    'VWapBias_Optimized': (10, 40, 5),
+    'roc': (5, 30, 5),
+    '多头止盈': (5, 30, 5),
 
-    # # === 超买超卖类 ===
-    # 'KdjJ': (5, 30, 5),
-    # 'Cci': (10, 40, 5),
-    # 'Cci_EMA': (10, 40, 5),
-    # 'CciBiasDiff': (10, 40, 5),
-    # 'CciBiasRatio': (10, 40, 5),
-    # 'Cci_v3': (5, 50, 5),
-    # 'Cci_v4': (5, 50, 5),
-    # 'Cci_v5': (5, 50, 5),
-    # 'Z-CCI_EMA': (10, 40, 5),
-    # 'BearishComposite': (10, 40, 5),
-    # 'BearishCompositeSingle': (10, 40, 5),
-    # 'Dmom': (10, 40, 5),
-    # 'Hdd': (10, 40, 5),
-    # 'Kdj': (5, 30, 5),
+    # === 超买超卖类 ===
+    'KdjJ': (5, 30, 5),
+    'Cci': (10, 40, 5),
+    'Cci_EMA': (10, 40, 5),
+    'CciBiasDiff': (10, 40, 5),
+    'CciBiasRatio': (10, 40, 5),
+    'Cci_v3': (5, 50, 5),
+    'Cci_v4': (5, 50, 5),
+    'Cci_v5': (5, 50, 5),
+    'Z-CCI_EMA': (10, 40, 5),
+    'BearishComposite': (10, 40, 5),
+    'BearishCompositeSingle': (10, 40, 5),
+    'Dmom': (10, 40, 5),
+    'Hdd': (10, 40, 5),
+    'Kdj': (5, 30, 5),
 
-    # # === 趋势强度/波动类 ===
-    # 'ADX': (10, 40, 5),
-    # 'AdxPlus': (10, 40, 5),
-    # 'AdxVolWaves': (10, 40, 5),
-    # 'ATR': (10, 40, 5),
-    # 'AtrCloseRatio': (10, 40, 5),
-    # 'NATR_Pct': (10, 40, 5),
-    # 'Boll': (10, 40, 5),
-    # 'Bolling_v1': (10, 40, 5),
-    # 'BOLL_Width': (10, 40, 5),
-    # 'Bias': (10, 40, 5),
-    # 'BiasSma': (10, 40, 5),
+    # === 趋势强度/波动类 ===
+    'ADX': (10, 40, 5),
+    'AdxPlus': (10, 40, 5),
+    'AdxVolWaves': (10, 40, 5),
+    'ATR': (10, 40, 5),
+    'AtrCloseRatio': (10, 40, 5),
+    'NATR_Pct': (10, 40, 5),
+    'Boll': (10, 40, 5),
+    'Bolling_v1': (10, 40, 5),
+    'BOLL_Width': (10, 40, 5),
+    'Bias': (10, 40, 5),
+    'BiasSma': (10, 40, 5),
 
-    # # === 成交量/流动性类 ===
+    # === 成交量/流动性类 ===
     # 'Alpha006': (10, 40, 5),
-    # 'Amv': (10, 40, 5),
-    # 'QuoteVolumeMeanQ': (10, 40, 5),
-    # 'VolumeUP': (10, 40, 5),
-    # 'Volume_RS': (10, 40, 5),
-    # 'UpRatio': (10, 40, 5),
-    # 'UpTimeRatio': (10, 40, 5),
-    # 'UpVolRatio': (10, 40, 5),
-    # 'TurnoverRate': (10, 40, 5),
-    # 'BreakoutPct': (10, 40, 5),
+    'Amv': (10, 40, 5),
+    'QuoteVolumeMeanQ': (10, 40, 5),
+    'VolumeUP': (10, 40, 5),
+    'Volume_RS': (10, 40, 5),
+    'UpRatio': (10, 40, 5),
+    'UpTimeRatio': (10, 40, 5),
+    'UpVolRatio': (10, 40, 5),
+    'TurnoverRate': (10, 40, 5),
+    'BreakoutPct': (10, 40, 5),
 
-    # # === 辅助/复合类 ===
-    # 'MAAMT': (10, 60, 5),
-    # 'MA_Alignment': (10, 60, 5),
-    # 'NatGator': (10, 40, 5),
-    # 'PctMax': (10, 40, 5),
-    # 'PSY': (10, 40, 5),
-    # 'Rejection_Max': (5, 30, 5),
-    # 'VAB_Peak': (5, 30, 5),
-    # 'MaxDrawdown': (10, 40, 5),
-    # 'Drawdown': (10, 40, 5),
-    # 'ResidualVolatility': (10, 40, 5),
+    # === 辅助/复合类 ===
+    'MAAMT': (10, 60, 5),
+    'MA_Alignment': (10, 60, 5),
+    'NatGator': (10, 40, 5),
+    'PctMax': (10, 40, 5),
+    'PSY': (10, 40, 5),
+    'Rejection_Max': (5, 30, 5),
+    'VAB_Peak': (5, 30, 5),
+    'MaxDrawdown': (10, 40, 5),
+    'Drawdown': (10, 40, 5),
+    'ResidualVolatility': (10, 40, 5),
+
+    # === Alpha101 系列 (Alphalens 因子) ===
+    'Alpha_001': (10, 61, 10),
+    'Alpha_002': (10, 61, 10),
+    'Alpha_003': (10, 61, 10),
+    'Alpha_004': (10, 61, 10),
+    'Alpha_005': (10, 61, 10),
+    'Alpha_006': (10, 61, 10),
+    'Alpha_007': (10, 61, 10),
+    'Alpha_008': (10, 61, 10),
+    'Alpha_009': (10, 61, 10),
+    'Alpha_010': (10, 61, 10),
+    'Alpha_011': (10, 61, 10),
+    'Alpha_012': (10, 61, 10),
+    'Alpha_013': (10, 61, 10),
+    'Alpha_014': (10, 61, 10),
+    'Alpha_015': (10, 61, 10),
+    'Alpha_016': (10, 61, 10),
+    'Alpha_017': (10, 61, 10),
+    'Alpha_018': (10, 61, 10),
+    'Alpha_019': (10, 61, 10),
+    'Alpha_020': (10, 61, 10),
+    'Alpha_021': (10, 61, 10),
+    'Alpha_023': (10, 61, 10),
+    'Alpha_024': (10, 61, 10),
+    'Alpha_025': (10, 61, 10),
+    'Alpha_026': (10, 61, 10),
+    'Alpha_027': (10, 61, 10),
+    'Alpha_028': (10, 61, 10),
+    'Alpha_029': (10, 61, 10),
+    'Alpha_030': (10, 61, 10),
+    'Alpha_031': (10, 61, 10),
+    'Alpha_032': (10, 61, 10),
+    'Alpha_033': (10, 61, 10),
+    'Alpha_034': (10, 61, 10),
+    'Alpha_035': (10, 61, 10),
+    'Alpha_036': (10, 61, 10),
+    'Alpha_037': (10, 61, 10),
+    'Alpha_038': (10, 61, 10),
+    'Alpha_039': (10, 61, 10),
+    'Alpha_040': (10, 61, 10),
+    'Alpha_041': (10, 61, 10),
+    'Alpha_043': (10, 61, 10),
+    'Alpha_044': (10, 61, 10),
+    'Alpha_045': (10, 61, 10),
+    'Alpha_046': (10, 61, 10),
+    'Alpha_047': (10, 61, 10),
+    'Alpha_048': (10, 61, 10),
+    'Alpha_049': (10, 61, 10),
+    'Alpha_050': (10, 61, 10),
+    'Alpha_051': (10, 61, 10),
+    'Alpha_052': (10, 61, 10),
+    'Alpha_053': (10, 61, 10),
+    'Alpha_054': (10, 61, 10),
+    'Alpha_055': (10, 61, 10),
+    'Alpha_056': (10, 61, 10),
+    'Alpha_057': (10, 61, 10),
+    'Alpha_058': (10, 61, 10),
+    'Alpha_059': (10, 61, 10),
+    'Alpha_060': (10, 61, 10),
+    'Alpha_061': (10, 61, 10),
+    'Alpha_062': (10, 61, 10),
+    'Alpha_063': (10, 61, 10),
+    'Alpha_064': (10, 61, 10),
+    'Alpha_065': (10, 61, 10),
+    'Alpha_066': (10, 61, 10),
+    'Alpha_067': (10, 61, 10),
+    'Alpha_068': (10, 61, 10),
+    'Alpha_069': (10, 61, 10),
+    'Alpha_070': (10, 61, 10),
+    'Alpha_071': (10, 61, 10),
+    'Alpha_072': (10, 61, 10),
+    'Alpha_073': (10, 61, 10),
+    'Alpha_074': (10, 61, 10),
+    'Alpha_075': (10, 61, 10),
+    'Alpha_076': (10, 61, 10),
+    'Alpha_077': (10, 61, 10),
+    'Alpha_078': (10, 61, 10),
+    'Alpha_079': (10, 61, 10),
+    'Alpha_080': (10, 61, 10),
+    'Alpha_081': (10, 61, 10),
+    'Alpha_082': (10, 61, 10),
+    'Alpha_084': (10, 61, 10),
+    'Alpha_085': (10, 61, 10),
+    'Alpha_086': (10, 61, 10),
+    'Alpha_087': (10, 61, 10),
+    'Alpha_088': (10, 61, 10),
+    'Alpha_089': (10, 61, 10),
+    'Alpha_090': (10, 61, 10),
+    'Alpha_091': (10, 61, 10),
+    'Alpha_092': (10, 61, 10),
+    'Alpha_093': (10, 61, 10),
+    'Alpha_094': (10, 61, 10),
+    'Alpha_095': (10, 61, 10),
+    'Alpha_096': (10, 61, 10),
+    'Alpha_097': (10, 61, 10),
+    'Alpha_098': (10, 61, 10),
+    'Alpha_099': (10, 61, 10),
+    'Alpha_100': (10, 61, 10),
 }
 
 # ====================================================================================================
@@ -243,65 +344,65 @@ SCREENING_FACTOR_SPACE = {
 # ====================================================================================================
 
 PRE_FILTER_SPACE = {
-    # === 风险过滤类 ===
-    'MaxDrawdown': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [False],
-    },
-    'Drawdown': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [False],
-    },
-    'ResidualVolatility': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [False],
-    },
-    'NATR_Pct': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [False],
-    },
-    'AtrCloseRatio': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [False],
-    },
-    'Rejection_Max': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:==1', 'val:==0'],
-        'keep_condition_choices': [False],
-    },
+    # # === 风险过滤类 ===
+    # 'MaxDrawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'Drawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'ResidualVolatility': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'NATR_Pct': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'AtrCloseRatio': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'Rejection_Max': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==1', 'val:==0'],
+    #     'keep_condition_choices': [False],
+    # },
 
-    # === 空头信号过滤类 ===
-    'BearishCompositeSingle': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
-        'keep_condition_choices': [False],
-    },
-    'BearishComposite': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
-        'keep_condition_choices': [False],
-    },
+    # # === 空头信号过滤类 ===
+    # 'BearishCompositeSingle': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [False],
+    # },
+    # 'BearishComposite': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<30', 'pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [False],
+    # },
 
-    # === 狂热逃顶过滤 ===
-    'VAB_Peak': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:==1', 'val:==0'],
-        'keep_condition_choices': [False],
-    },
+    # # === 狂热逃顶过滤 ===
+    # 'VAB_Peak': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==1', 'val:==0'],
+    #     'keep_condition_choices': [False],
+    # },
 }
 
 # ====================================================================================================
@@ -309,133 +410,133 @@ PRE_FILTER_SPACE = {
 # ====================================================================================================
 
 POST_FILTER_SPACE = {
-    # === 波动性过滤类 ===
-    'CciBiasRatioStd': {
-        'enable': False,
-        'param_choices': [20, 30],
-        'rule_choices': ['pct:>20 & <80'],
-        'keep_condition_choices': [True],
-    },
-    'ILLIQ': {
-        'enable': False,
-        'param_choices': [20, 30],
-        'rule_choices': ['pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'TurnoverRate': {
-        'enable': False,
-        'param_choices': [20, 30],
-        'rule_choices': ['pct:>20 & <80'],
-        'keep_condition_choices': [True],
-    },
-    'VAB_Peak': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:==0'],
-        'keep_condition_choices': [True],
-    },
+    # # === 波动性过滤类 ===
+    # 'CciBiasRatioStd': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:>20 & <80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'ILLIQ': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'TurnoverRate': {
+    #     'enable': False,
+    #     'param_choices': [20, 30],
+    #     'rule_choices': ['pct:>20 & <80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'VAB_Peak': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:==0'],
+    #     'keep_condition_choices': [True],
+    # },
 
-    # === 风险过滤类 ===
-    'MaxDrawdown': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'Drawdown': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'ResidualVolatility': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'NATR_Pct': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'ATR': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
-    'AtrCloseRatio': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
-        'keep_condition_choices': [True],
-    },
+    # # === 风险过滤类 ===
+    # 'MaxDrawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'Drawdown': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'ResidualVolatility': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'NATR_Pct': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'ATR': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'AtrCloseRatio': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70', 'pct:<80'],
+    #     'keep_condition_choices': [True],
+    # },
 
-    # === 空头信号过滤类 ===
-    'BearishCompositeSingle': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70'],
-        'keep_condition_choices': [True],
-    },
-    'BearishComposite': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:<50', 'pct:<70'],
-        'keep_condition_choices': [True],
-    },
-    'Cci': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:>-100', 'val:>0'],
-        'keep_condition_choices': [True],
-    },
-    'CciBiasDiff': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:>0', 'pct:<70'],
-        'keep_condition_choices': [True],
-    },
-    'Rsi': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:<70', 'val:<80'],
-        'keep_condition_choices': [True],
-    },
-    'KdjJ': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['val:<80', 'val:<100'],
-        'keep_condition_choices': [True],
-    },
+    # # === 空头信号过滤类 ===
+    # 'BearishCompositeSingle': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'BearishComposite': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:<50', 'pct:<70'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'Cci': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:>-100', 'val:>0'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'CciBiasDiff': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:>0', 'pct:<70'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'Rsi': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:<70', 'val:<80'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'KdjJ': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['val:<80', 'val:<100'],
+    #     'keep_condition_choices': [True],
+    # },
 
-    # === 成交量/流动性类 ===
-    'QuoteVolumeMeanQ': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:>20'],
-        'keep_condition_choices': [True],
-    },
-    'VolumeUP': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:>20'],
-        'keep_condition_choices': [True],
-    },
-    'UpRatio': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:>30', 'pct:>50'],
-        'keep_condition_choices': [True],
-    },
-    'Amv': {
-        'enable': False,
-        'param_choices': [10, 20, 30],
-        'rule_choices': ['pct:>20', 'pct:>30'],
-        'keep_condition_choices': [True],
-    },
+    # # === 成交量/流动性类 ===
+    # 'QuoteVolumeMeanQ': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:>20'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'VolumeUP': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:>20'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'UpRatio': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:>30', 'pct:>50'],
+    #     'keep_condition_choices': [True],
+    # },
+    # 'Amv': {
+    #     'enable': False,
+    #     'param_choices': [10, 20, 30],
+    #     'rule_choices': ['pct:>20', 'pct:>30'],
+    #     'keep_condition_choices': [True],
+    # },
 }
 
 # ====================================================================================================
@@ -468,6 +569,52 @@ class BayesianOptimizer:
         print("\n" + "=" * 80)
         print("预计算搜索空间内的因子参数")
         print("=" * 80)
+
+        fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
+        temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
+
+        # 构建当前搜索空间所需的全部因子列名
+        required_cols = set()
+        for factor_name, space in SCREENING_FACTOR_SPACE.items():
+            if isinstance(space, tuple):
+                if len(space) == 2:
+                    param_low, param_high = space
+                    param_list = list(range(param_low, param_high + 1))
+                else:
+                    param_low, param_high, step = space
+                    param_list = list(range(param_low, param_high + 1, step))
+            elif space.get('enable', DEFAULT_SF_ENABLE):
+                pr = space.get('param_range', (10, 40))
+                if len(pr) == 2:
+                    param_low, param_high = pr
+                    param_list = list(range(param_low, param_high + 1))
+                else:
+                    param_low, param_high, step = pr
+                    param_list = list(range(param_low, param_high + 1, step))
+            else:
+                continue
+            for param in param_list:
+                required_cols.add(f'{factor_name}_{param}')
+
+        # 检查缓存是否包含全部所需列，缺失则删除重建
+        if os.path.exists(temp_hdf_path):
+            try:
+                with pd.HDFStore(temp_hdf_path, mode='r') as store:
+                    sample_keys = list(store.keys())[:1]
+                    if sample_keys:
+                        sample_df = store.get(sample_keys[0])
+                        existing_cols = set(sample_df.columns)
+                        missing = required_cols - existing_cols
+                        if missing:
+                            print(f"  缓存缺少 {len(missing)} 列（如 {list(missing)[:3]}...），删除旧缓存")
+                            del store
+                            os.remove(temp_hdf_path)
+                        else:
+                            print(f"  缓存有效（已包含 {len(required_cols)} 列），跳过预计算")
+                            return
+            except Exception:
+                if os.path.exists(temp_hdf_path):
+                    os.remove(temp_hdf_path)
 
         factors_to_calc = []
 
@@ -506,11 +653,19 @@ class BayesianOptimizer:
         for factor_type, factor_name, param_list in factors_to_calc:
             print(f"  {factor_name}: 强制重新计算 {len(param_list)} 个参数 {param_list}")
 
-            try:
-                factor_module = importlib.import_module(f'factors.{factor_name}')
-                signal_func = getattr(factor_module, 'signal')
-            except Exception as e:
-                print(f"  ❌ 无法导入因子模块 {factor_name}: {e}")
+            # 修复: 因子可能位于 factors/ 或 factors/Alpha_factors/ 子目录,
+            # 兼容两种 import 路径, 避免在错误的路径上 continue
+            signal_func = None
+            candidate_paths = [f'factors.{factor_name}', f'factors.Alpha_factors.{factor_name}']
+            for module_path in candidate_paths:
+                try:
+                    factor_module = importlib.import_module(module_path)
+                    signal_func = getattr(factor_module, 'signal')
+                    break
+                except Exception:
+                    continue
+            if signal_func is None:
+                print(f"  ❌ 无法导入因子模块 {factor_name}，已尝试: {candidate_paths}")
                 continue
 
             for symbol, df in tqdm(self.fund_data.items(), desc=f"计算因子 {factor_name}", unit="只"):
@@ -519,7 +674,7 @@ class BayesianOptimizer:
                     try:
                         df = signal_func(df, param, col_name)
                         df[col_name] = df[col_name].fillna(0)
-                    except Exception as e:  # 修复 P1-02
+                    except Exception as e:
                         logging.getLogger('fund_rotation').exception(
                             "计算因子 %s (param=%s) 失败: %s", factor_name, param, e
                         )
@@ -708,30 +863,30 @@ class BayesianOptimizer:
 
     def _objective(self, trial):
         params = self._suggest_params(trial)
-        result = self._run_single_backtest(params)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = self._run_single_backtest(params)
 
-        if result is None:
-            return float('-inf') if OPTIMIZATION_DIRECTION == 'maximize' else float('inf')
+            if result is None:
+                return float('-inf') if OPTIMIZATION_DIRECTION == 'maximize' else float('inf')
 
-        result['trial_number'] = trial.number
-        self.trial_results.append(result)
+            result['trial_number'] = trial.number
+            self.trial_results.append(result)
 
-        target_value = result.get(OPTIMIZATION_TARGET, 0)
+            target_value = result.get(OPTIMIZATION_TARGET, 0)
 
-        sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, dict) and v.get('enable', False)}])
+            sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, dict) and v.get('enable', False)}])
+            print(f"  Trial #{trial.number:3d} | "
+                  f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
+                  f"净值={result['cumulative_net_value']:.2f} | "
+                  f"年化={result['annual_return']:.2f}% | "
+                  f"回撤={result['max_drawdown']:.2f}% | "
+                  f"夏普={result['sharpe_ratio']:.2f} | "
+                  f"周期={params.get('holding_period', '-')} | "
+                  f"持仓={params.get('max_holding_count', '-')} | "
+                  f"偏移={params.get('offset', '-')}"
+                  f"{' | 因子=' + sf_str if sf_str else ''}")
 
-        print(f"  Trial #{trial.number:3d} | "
-              f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
-              f"净值={result['cumulative_net_value']:.2f} | "
-              f"年化={result['annual_return']:.2f}% | "
-              f"回撤={result['max_drawdown']:.2f}% | "
-              f"夏普={result['sharpe_ratio']:.2f} | "
-              f"周期={params.get('holding_period', '-')} | "
-              f"持仓={params.get('max_holding_count', '-')} | "
-              f"偏移={params.get('offset', '-')}"
-              f"{' | 因子=' + sf_str if sf_str else ''}")
-
-        return target_value
+            return target_value
 
     def optimize(self, n_trials=None):
         n_trials = n_trials or N_TRIALS
