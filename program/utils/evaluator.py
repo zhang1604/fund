@@ -51,7 +51,7 @@ def monthly_return(capital_curve):
     return result
 
 
-def evaluate_strategy_detailed(capital_curve, holdings_df=None, config=None, benchmark_data1=None, benchmark_data2=None):
+def evaluate_strategy_detailed(capital_curve, holdings_df=None, config=None, benchmark_data1=None, benchmark_data2=None, skip_chart=False):
     """
     对策略进行详细评价
     
@@ -61,6 +61,7 @@ def evaluate_strategy_detailed(capital_curve, holdings_df=None, config=None, ben
     config (module): 配置信息模块（可选）
     benchmark_data1 (pd.DataFrame): 基准数据1（沪深300ETF）
     benchmark_data2 (pd.DataFrame): 基准数据2（创业板ETF）
+    skip_chart (bool): 是否跳过图表生成（优化器批量调用时应设为True）
     
     Returns:
     dict: 包含评价结果的字典，包括'evaluation'、'monthly_returns'和'chart_path'
@@ -129,8 +130,11 @@ def evaluate_strategy_detailed(capital_curve, holdings_df=None, config=None, ben
     # 计算每月收益
     monthly_returns = monthly_return(capital_curve)
     
-    # 生成图表
-    chart_path = plot_detailed_capital_curve(capital_curve, holdings_df, config, benchmark_data1, benchmark_data2)
+    # 生成图表（skip_chart=True 时跳过，用于优化器批量调用场景）
+    if skip_chart:
+        chart_path = ""
+    else:
+        chart_path = plot_detailed_capital_curve(capital_curve, holdings_df, config, benchmark_data1, benchmark_data2)
     
     evaluation = {
         'cumulative_net_value': cumulative_net_value,

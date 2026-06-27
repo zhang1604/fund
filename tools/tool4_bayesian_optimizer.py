@@ -31,7 +31,7 @@ warnings.filterwarnings('ignore')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
-from program.step2_calculate_factors import factor_calculation, pre_filter, post_filtering
+from program.step2_calculate_factors import factor_calculation, pre_filter, post_filtering, daily_change
 from program.step3_select_fund import load_from_hdf, calculate_capital_growth
 from program.step4_simulate_performance import evaluate_strategy_detailed
 
@@ -44,6 +44,17 @@ except ImportError:
     sys.exit(1)
 
 # ====================================================================================================
+# 日志配置
+# ====================================================================================================
+
+logger = logging.getLogger('fund_rotation.bayesian')
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('[%(levelname)s] %(message)s'))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+
+# ====================================================================================================
 # 优化参数配置
 # ====================================================================================================
 
@@ -52,6 +63,7 @@ OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 N_TRIALS = 500  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
 # 开启的参数会参与联合优化，关闭的参数使用 config.py 中的默认值
@@ -155,180 +167,180 @@ def _build_sf_combinations():
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    'ER': (5, 50, 5),
-    'PctChange': (5, 60, 5),
-    'PctChangeMax': (5, 60, 5),
-    'MaSlope': (10, 60, 5),
-    'MACDDif': (5, 40, 5),
-    'AO': (5, 30, 5),
-    'Rsi': (5, 30, 5),
-    'Cmo': (10, 30, 5),
-    'Ichimoku': (20, 60, 5),
-    'TMV': (10, 40, 5),
-    'Trend_score': (10, 60, 5),
-    'Trend_score2': (10, 60, 5),
-    'Ema7Slope': (5, 30, 5),
-    '9_SharpeMomentum': (5, 30, 5),
-    'GainLossRatio': (5, 30, 5),
-    'Alpha101': (10, 40, 5),
-    'BOP': (10, 30, 5),
-    'MarketVolumeGrowth': (5, 30, 5),
-    'SVWapBias': (10, 40, 5),
-    'VWapBias_Optimized': (10, 40, 5),
-    'roc': (5, 30, 5),
-    '多头止盈': (5, 30, 5),
+    # 'ER': (5, 50, 5),
+    # 'PctChange': (5, 60, 5),
+    # 'PctChangeMax': (5, 60, 5),
+    # 'MaSlope': (10, 60, 5),
+    # 'MACDDif': (5, 40, 5),
+    # 'AO': (5, 30, 5),
+    # 'Rsi': (5, 30, 5),
+    # 'Cmo': (10, 30, 5),
+    # 'Ichimoku': (20, 60, 5),
+    # 'TMV': (10, 40, 5),
+    # 'Trend_score': (10, 60, 5),
+    # 'Trend_score2': (10, 60, 5),
+    # 'Ema7Slope': (5, 30, 5),
+    # '9_SharpeMomentum': (5, 30, 5),
+    # 'GainLossRatio': (5, 30, 5),
+    # 'Alpha101': (10, 40, 5),
+    # 'BOP': (10, 30, 5),
+    # 'MarketVolumeGrowth': (5, 30, 5),
+    # 'SVWapBias': (10, 40, 5),
+    # 'VWapBias_Optimized': (10, 40, 5),
+    # 'roc': (5, 30, 5),
+    # '多头止盈': (5, 30, 5),
 
-    # === 超买超卖类 ===
-    'KdjJ': (5, 30, 5),
-    'Cci': (10, 40, 5),
-    'Cci_EMA': (10, 40, 5),
-    'CciBiasDiff': (10, 40, 5),
-    'CciBiasRatio': (10, 40, 5),
-    'Cci_v3': (5, 50, 5),
-    'Cci_v4': (5, 50, 5),
-    'Cci_v5': (5, 50, 5),
-    'Z-CCI_EMA': (10, 40, 5),
-    'BearishComposite': (10, 40, 5),
-    'BearishCompositeSingle': (10, 40, 5),
-    'Dmom': (10, 40, 5),
-    'Hdd': (10, 40, 5),
-    'Kdj': (5, 30, 5),
+    # # === 超买超卖类 ===
+    # 'KdjJ': (5, 30, 5),
+    # 'Cci': (10, 40, 5),
+    # 'Cci_EMA': (10, 40, 5),
+    # 'CciBiasDiff': (10, 40, 5),
+    # 'CciBiasRatio': (10, 40, 5),
+    # 'Cci_v3': (5, 50, 5),
+    # 'Cci_v4': (5, 50, 5),
+    # 'Cci_v5': (5, 50, 5),
+    # 'Z-CCI_EMA': (10, 40, 5),
+    # 'BearishComposite': (10, 40, 5),
+    # 'BearishCompositeSingle': (10, 40, 5),
+    # 'Dmom': (10, 40, 5),
+    # 'Hdd': (10, 40, 5),
+    # 'Kdj': (5, 30, 5),
 
-    # === 趋势强度/波动类 ===
-    'ADX': (10, 40, 5),
-    'AdxPlus': (10, 40, 5),
-    'AdxVolWaves': (10, 40, 5),
-    'ATR': (10, 40, 5),
-    'AtrCloseRatio': (10, 40, 5),
-    'NATR_Pct': (10, 40, 5),
-    'Boll': (10, 40, 5),
-    'Bolling_v1': (10, 40, 5),
-    'BOLL_Width': (10, 40, 5),
-    'Bias': (10, 40, 5),
-    'BiasSma': (10, 40, 5),
+    # # === 趋势强度/波动类 ===
+    # 'ADX': (10, 40, 5),
+    # 'AdxPlus': (10, 40, 5),
+    # 'AdxVolWaves': (10, 40, 5),
+    # 'ATR': (10, 40, 5),
+    # 'AtrCloseRatio': (10, 40, 5),
+    # 'NATR_Pct': (10, 40, 5),
+    # 'Boll': (10, 40, 5),
+    # 'Bolling_v1': (10, 40, 5),
+    # 'BOLL_Width': (10, 40, 5),
+    # 'Bias': (10, 40, 5),
+    # 'BiasSma': (10, 40, 5),
 
-    # === 成交量/流动性类 ===
-    # 'Alpha006': (10, 40, 5),
-    'Amv': (10, 40, 5),
-    'QuoteVolumeMeanQ': (10, 40, 5),
-    'VolumeUP': (10, 40, 5),
-    'Volume_RS': (10, 40, 5),
-    'UpRatio': (10, 40, 5),
-    'UpTimeRatio': (10, 40, 5),
-    'UpVolRatio': (10, 40, 5),
-    'TurnoverRate': (10, 40, 5),
-    'BreakoutPct': (10, 40, 5),
+    # # === 成交量/流动性类 ===
+    # # 'Alpha006': (10, 40, 5),
+    # 'Amv': (10, 40, 5),
+    # 'QuoteVolumeMeanQ': (10, 40, 5),
+    # 'VolumeUP': (10, 40, 5),
+    # 'Volume_RS': (10, 40, 5),
+    # 'UpRatio': (10, 40, 5),
+    # 'UpTimeRatio': (10, 40, 5),
+    # 'UpVolRatio': (10, 40, 5),
+    # 'TurnoverRate': (10, 40, 5),
+    # 'BreakoutPct': (10, 40, 5),
 
-    # === 辅助/复合类 ===
-    'MAAMT': (10, 60, 5),
-    'MA_Alignment': (10, 60, 5),
-    'NatGator': (10, 40, 5),
-    'PctMax': (10, 40, 5),
-    'PSY': (10, 40, 5),
-    'Rejection_Max': (5, 30, 5),
-    'VAB_Peak': (5, 30, 5),
-    'MaxDrawdown': (10, 40, 5),
-    'Drawdown': (10, 40, 5),
-    'ResidualVolatility': (10, 40, 5),
+    # # === 辅助/复合类 ===
+    # 'MAAMT': (10, 60, 5),
+    # 'MA_Alignment': (10, 60, 5),
+    # 'NatGator': (10, 40, 5),
+    # 'PctMax': (10, 40, 5),
+    # 'PSY': (10, 40, 5),
+    # 'Rejection_Max': (5, 30, 5),
+    # 'VAB_Peak': (5, 30, 5),
+    # 'MaxDrawdown': (10, 40, 5),
+    # 'Drawdown': (10, 40, 5),
+    # 'ResidualVolatility': (10, 40, 5),
 
     # === Alpha101 系列 (Alphalens 因子) ===
     'Alpha_001': (10, 61, 10),
     'Alpha_002': (10, 61, 10),
-    'Alpha_003': (10, 61, 10),
-    'Alpha_004': (10, 61, 10),
-    'Alpha_005': (10, 61, 10),
-    'Alpha_006': (10, 61, 10),
-    'Alpha_007': (10, 61, 10),
-    'Alpha_008': (10, 61, 10),
-    'Alpha_009': (10, 61, 10),
-    'Alpha_010': (10, 61, 10),
-    'Alpha_011': (10, 61, 10),
-    'Alpha_012': (10, 61, 10),
-    'Alpha_013': (10, 61, 10),
-    'Alpha_014': (10, 61, 10),
-    'Alpha_015': (10, 61, 10),
-    'Alpha_016': (10, 61, 10),
-    'Alpha_017': (10, 61, 10),
-    'Alpha_018': (10, 61, 10),
-    'Alpha_019': (10, 61, 10),
-    'Alpha_020': (10, 61, 10),
-    'Alpha_021': (10, 61, 10),
-    'Alpha_023': (10, 61, 10),
-    'Alpha_024': (10, 61, 10),
-    'Alpha_025': (10, 61, 10),
-    'Alpha_026': (10, 61, 10),
-    'Alpha_027': (10, 61, 10),
-    'Alpha_028': (10, 61, 10),
-    'Alpha_029': (10, 61, 10),
-    'Alpha_030': (10, 61, 10),
-    'Alpha_031': (10, 61, 10),
-    'Alpha_032': (10, 61, 10),
-    'Alpha_033': (10, 61, 10),
-    'Alpha_034': (10, 61, 10),
-    'Alpha_035': (10, 61, 10),
-    'Alpha_036': (10, 61, 10),
-    'Alpha_037': (10, 61, 10),
-    'Alpha_038': (10, 61, 10),
-    'Alpha_039': (10, 61, 10),
-    'Alpha_040': (10, 61, 10),
-    'Alpha_041': (10, 61, 10),
-    'Alpha_043': (10, 61, 10),
-    'Alpha_044': (10, 61, 10),
-    'Alpha_045': (10, 61, 10),
-    'Alpha_046': (10, 61, 10),
-    'Alpha_047': (10, 61, 10),
-    'Alpha_048': (10, 61, 10),
-    'Alpha_049': (10, 61, 10),
-    'Alpha_050': (10, 61, 10),
-    'Alpha_051': (10, 61, 10),
-    'Alpha_052': (10, 61, 10),
-    'Alpha_053': (10, 61, 10),
-    'Alpha_054': (10, 61, 10),
-    'Alpha_055': (10, 61, 10),
-    'Alpha_056': (10, 61, 10),
-    'Alpha_057': (10, 61, 10),
-    'Alpha_058': (10, 61, 10),
-    'Alpha_059': (10, 61, 10),
-    'Alpha_060': (10, 61, 10),
-    'Alpha_061': (10, 61, 10),
-    'Alpha_062': (10, 61, 10),
-    'Alpha_063': (10, 61, 10),
-    'Alpha_064': (10, 61, 10),
-    'Alpha_065': (10, 61, 10),
-    'Alpha_066': (10, 61, 10),
-    'Alpha_067': (10, 61, 10),
-    'Alpha_068': (10, 61, 10),
-    'Alpha_069': (10, 61, 10),
-    'Alpha_070': (10, 61, 10),
-    'Alpha_071': (10, 61, 10),
-    'Alpha_072': (10, 61, 10),
-    'Alpha_073': (10, 61, 10),
-    'Alpha_074': (10, 61, 10),
-    'Alpha_075': (10, 61, 10),
-    'Alpha_076': (10, 61, 10),
-    'Alpha_077': (10, 61, 10),
-    'Alpha_078': (10, 61, 10),
-    'Alpha_079': (10, 61, 10),
-    'Alpha_080': (10, 61, 10),
-    'Alpha_081': (10, 61, 10),
-    'Alpha_082': (10, 61, 10),
-    'Alpha_084': (10, 61, 10),
-    'Alpha_085': (10, 61, 10),
-    'Alpha_086': (10, 61, 10),
-    'Alpha_087': (10, 61, 10),
-    'Alpha_088': (10, 61, 10),
-    'Alpha_089': (10, 61, 10),
-    'Alpha_090': (10, 61, 10),
-    'Alpha_091': (10, 61, 10),
-    'Alpha_092': (10, 61, 10),
-    'Alpha_093': (10, 61, 10),
-    'Alpha_094': (10, 61, 10),
-    'Alpha_095': (10, 61, 10),
-    'Alpha_096': (10, 61, 10),
-    'Alpha_097': (10, 61, 10),
-    'Alpha_098': (10, 61, 10),
-    'Alpha_099': (10, 61, 10),
-    'Alpha_100': (10, 61, 10),
+    # 'Alpha_003': (10, 61, 10),
+    # 'Alpha_004': (10, 61, 10),
+    # 'Alpha_005': (10, 61, 10),
+    # 'Alpha_006': (10, 61, 10),
+    # 'Alpha_007': (10, 61, 10),
+    # 'Alpha_008': (10, 61, 10),
+    # 'Alpha_009': (10, 61, 10),
+    # 'Alpha_010': (10, 61, 10),
+    # 'Alpha_011': (10, 61, 10),
+    # 'Alpha_012': (10, 61, 10),
+    # 'Alpha_013': (10, 61, 10),
+    # 'Alpha_014': (10, 61, 10),
+    # 'Alpha_015': (10, 61, 10),
+    # 'Alpha_016': (10, 61, 10),
+    # 'Alpha_017': (10, 61, 10),
+    # 'Alpha_018': (10, 61, 10),
+    # 'Alpha_019': (10, 61, 10),
+    # 'Alpha_020': (10, 61, 10),
+    # 'Alpha_021': (10, 61, 10),
+    # 'Alpha_023': (10, 61, 10),
+    # 'Alpha_024': (10, 61, 10),
+    # 'Alpha_025': (10, 61, 10),
+    # 'Alpha_026': (10, 61, 10),
+    # 'Alpha_027': (10, 61, 10),
+    # 'Alpha_028': (10, 61, 10),
+    # 'Alpha_029': (10, 61, 10),
+    # 'Alpha_030': (10, 61, 10),
+    # 'Alpha_031': (10, 61, 10),
+    # 'Alpha_032': (10, 61, 10),
+    # 'Alpha_033': (10, 61, 10),
+    # 'Alpha_034': (10, 61, 10),
+    # 'Alpha_035': (10, 61, 10),
+    # 'Alpha_036': (10, 61, 10),
+    # 'Alpha_037': (10, 61, 10),
+    # 'Alpha_038': (10, 61, 10),
+    # 'Alpha_039': (10, 61, 10),
+    # 'Alpha_040': (10, 61, 10),
+    # 'Alpha_041': (10, 61, 10),
+    # 'Alpha_043': (10, 61, 10),
+    # 'Alpha_044': (10, 61, 10),
+    # 'Alpha_045': (10, 61, 10),
+    # 'Alpha_046': (10, 61, 10),
+    # 'Alpha_047': (10, 61, 10),
+    # 'Alpha_048': (10, 61, 10),
+    # 'Alpha_049': (10, 61, 10),
+    # 'Alpha_050': (10, 61, 10),
+    # 'Alpha_051': (10, 61, 10),
+    # 'Alpha_052': (10, 61, 10),
+    # 'Alpha_053': (10, 61, 10),
+    # 'Alpha_054': (10, 61, 10),
+    # 'Alpha_055': (10, 61, 10),
+    # 'Alpha_056': (10, 61, 10),
+    # 'Alpha_057': (10, 61, 10),
+    # 'Alpha_058': (10, 61, 10),
+    # 'Alpha_059': (10, 61, 10),
+    # 'Alpha_060': (10, 61, 10),
+    # 'Alpha_061': (10, 61, 10),
+    # 'Alpha_062': (10, 61, 10),
+    # 'Alpha_063': (10, 61, 10),
+    # 'Alpha_064': (10, 61, 10),
+    # 'Alpha_065': (10, 61, 10),
+    # 'Alpha_066': (10, 61, 10),
+    # 'Alpha_067': (10, 61, 10),
+    # 'Alpha_068': (10, 61, 10),
+    # 'Alpha_069': (10, 61, 10),
+    # 'Alpha_070': (10, 61, 10),
+    # 'Alpha_071': (10, 61, 10),
+    # 'Alpha_072': (10, 61, 10),
+    # 'Alpha_073': (10, 61, 10),
+    # 'Alpha_074': (10, 61, 10),
+    # 'Alpha_075': (10, 61, 10),
+    # 'Alpha_076': (10, 61, 10),
+    # 'Alpha_077': (10, 61, 10),
+    # 'Alpha_078': (10, 61, 10),
+    # 'Alpha_079': (10, 61, 10),
+    # 'Alpha_080': (10, 61, 10),
+    # 'Alpha_081': (10, 61, 10),
+    # 'Alpha_082': (10, 61, 10),
+    # 'Alpha_084': (10, 61, 10),
+    # 'Alpha_085': (10, 61, 10),
+    # 'Alpha_086': (10, 61, 10),
+    # 'Alpha_087': (10, 61, 10),
+    # 'Alpha_088': (10, 61, 10),
+    # 'Alpha_089': (10, 61, 10),
+    # 'Alpha_090': (10, 61, 10),
+    # 'Alpha_091': (10, 61, 10),
+    # 'Alpha_092': (10, 61, 10),
+    # 'Alpha_093': (10, 61, 10),
+    # 'Alpha_094': (10, 61, 10),
+    # 'Alpha_095': (10, 61, 10),
+    # 'Alpha_096': (10, 61, 10),
+    # 'Alpha_097': (10, 61, 10),
+    # 'Alpha_098': (10, 61, 10),
+    # 'Alpha_099': (10, 61, 10),
+    # 'Alpha_100': (10, 61, 10),
 }
 
 # ====================================================================================================
@@ -560,15 +572,15 @@ class BayesianOptimizer:
     def _load_fund_data(self):
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-        print(f"正在加载基金数据: {fund_data_file}")
+        logger.info(f"正在加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
-        print(f"成功加载 {len(self.fund_data)} 只基金的数据")
+        logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
 
     def _precalculate_factors(self):
         """预计算搜索空间内所有可能的因子参数，避免回测时因子列缺失"""
-        print("\n" + "=" * 80)
-        print("预计算搜索空间内的因子参数")
-        print("=" * 80)
+        logger.info("\n" + "=" * 80)
+        logger.info("预计算搜索空间内的因子参数")
+        logger.info("=" * 80)
 
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
@@ -597,24 +609,36 @@ class BayesianOptimizer:
                 required_cols.add(f'{factor_name}_{param}')
 
         # 检查缓存是否包含全部所需列，缺失则删除重建
+        need_rebuild = False
         if os.path.exists(temp_hdf_path):
             try:
-                with pd.HDFStore(temp_hdf_path, mode='r') as store:
-                    sample_keys = list(store.keys())[:1]
-                    if sample_keys:
-                        sample_df = store.get(sample_keys[0])
-                        existing_cols = set(sample_df.columns)
-                        missing = required_cols - existing_cols
-                        if missing:
-                            print(f"  缓存缺少 {len(missing)} 列（如 {list(missing)[:3]}...），删除旧缓存")
-                            del store
-                            os.remove(temp_hdf_path)
-                        else:
-                            print(f"  缓存有效（已包含 {len(required_cols)} 列），跳过预计算")
-                            return
+                # 检查源文件时效性：若源文件比缓存新，则缓存过期
+                source_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+                if os.path.exists(source_hdf_path):
+                    source_mtime = os.path.getmtime(source_hdf_path)
+                    cache_mtime = os.path.getmtime(temp_hdf_path)
+                    if source_mtime > cache_mtime:
+                        logger.info("  源数据已更新，缓存过期，删除旧缓存")
+                        need_rebuild = True
+
+                if not need_rebuild:
+                    with pd.HDFStore(temp_hdf_path, mode='r') as store:
+                        sample_keys = list(store.keys())[:1]
+                        if sample_keys:
+                            sample_df = store.get(sample_keys[0])
+                            existing_cols = set(sample_df.columns)
+                            missing = required_cols - existing_cols
+                            if missing:
+                                logger.info(f"  缓存缺少 {len(missing)} 列（如 {list(missing)[:3]}...），删除旧缓存")
+                                need_rebuild = True
+                            else:
+                                logger.info(f"  缓存有效（已包含 {len(required_cols)} 列），跳过预计算")
+                                return
             except Exception:
-                if os.path.exists(temp_hdf_path):
-                    os.remove(temp_hdf_path)
+                need_rebuild = True
+
+            if need_rebuild and os.path.exists(temp_hdf_path):
+                os.remove(temp_hdf_path)
 
         factors_to_calc = []
 
@@ -647,11 +671,16 @@ class BayesianOptimizer:
                 factors_to_calc.append(('post_filter', factor_name, space['param_choices']))
 
         if not factors_to_calc:
-            print("没有需要预计算的因子")
+            logger.info("没有需要预计算的因子")
             return
 
+        # 确保 daily_change 列存在（与主流程 calc_factors 保持一致）
+        for symbol, df in self.fund_data.items():
+            if 'daily_change' not in df.columns:
+                self.fund_data[symbol] = daily_change(df)
+
         for factor_type, factor_name, param_list in factors_to_calc:
-            print(f"  {factor_name}: 强制重新计算 {len(param_list)} 个参数 {param_list}")
+            logger.info(f"  {factor_name}: 强制重新计算 {len(param_list)} 个参数 {param_list}")
 
             # 修复: 因子可能位于 factors/ 或 factors/Alpha_factors/ 子目录,
             # 兼容两种 import 路径, 避免在错误的路径上 continue
@@ -665,7 +694,7 @@ class BayesianOptimizer:
                 except Exception:
                     continue
             if signal_func is None:
-                print(f"  ❌ 无法导入因子模块 {factor_name}，已尝试: {candidate_paths}")
+                logger.warning(f"  无法导入因子模块 {factor_name}，已尝试: {candidate_paths}")
                 continue
 
             for symbol, df in tqdm(self.fund_data.items(), desc=f"计算因子 {factor_name}", unit="只"):
@@ -681,7 +710,9 @@ class BayesianOptimizer:
                 self.fund_data[symbol] = df
 
         self._save_precalculated_factors()
-        print("因子预计算完成")
+        # 预计算完成后释放内存（回测将从 HDF 缓存加载，无需保留内存数据）
+        self.fund_data = None
+        logger.info("因子预计算完成，已释放内存")
 
     def _save_precalculated_factors(self):
         """将预计算的因子数据保存到临时HDF文件"""
@@ -690,14 +721,14 @@ class BayesianOptimizer:
         os.makedirs(cache_dir, exist_ok=True)
         temp_hdf_path = os.path.join(cache_dir, 'fund_data_with_factors_bayesian.h5')
 
-        print(f"保存预计算因子数据到: {temp_hdf_path}")
+        logger.info(f"保存预计算因子数据到: {temp_hdf_path}")
         try:
             with pd.HDFStore(temp_hdf_path, mode='w', complevel=9, complib='blosc') as store:
                 for symbol, df in self.fund_data.items():
                     store.put(symbol, df, format='table')
-            print(f"预计算因子数据已保存")
+            logger.info("预计算因子数据已保存")
         except Exception as e:
-            print(f"保存预计算因子数据失败: {e}")
+            logger.error(f"保存预计算因子数据失败: {e}")
 
     def _create_temp_config(self, trial_params):
         class TempConfig:
@@ -743,14 +774,21 @@ class BayesianOptimizer:
         offset = trial_params.get('offset', 0)
 
         try:
-            capital_result = calculate_capital_growth(temp_config, offset=offset)
+            capital_result = calculate_capital_growth(
+                temp_config, offset=offset,
+                fund_data=None,   # 从 HDF 缓存加载（预计算已保存）
+                verbose=False,    # 优化器批量调用时静默运行
+            )
             capital_df = capital_result[0] if isinstance(capital_result, tuple) else capital_result
 
             if capital_df is None or (isinstance(capital_df, pd.DataFrame) and capital_df.empty):
                 return None
 
             performance_results = {'capital_curve': capital_df}
-            evaluation_results = evaluate_strategy_detailed(performance_results['capital_curve'], None, temp_config, None, None)
+            evaluation_results = evaluate_strategy_detailed(
+                performance_results['capital_curve'], None, temp_config, None, None,
+                skip_chart=True,  # 优化器批量调用时跳过图表生成
+            )
             eval_result = evaluation_results['evaluation']
 
             if eval_result['max_drawdown'] != 0:
@@ -774,7 +812,7 @@ class BayesianOptimizer:
             return result
 
         except Exception as e:
-            print(f"  回测失败: {str(e)}")
+            logger.debug(f"  回测失败: {str(e)}")
             return None
 
     def _suggest_params(self, trial):
@@ -863,6 +901,8 @@ class BayesianOptimizer:
 
     def _objective(self, trial):
         params = self._suggest_params(trial)
+
+        # 静默运行回测（所有 stdout 输出重定向丢弃）
         with contextlib.redirect_stdout(io.StringIO()):
             result = self._run_single_backtest(params)
 
@@ -871,42 +911,49 @@ class BayesianOptimizer:
 
             result['trial_number'] = trial.number
             self.trial_results.append(result)
-
             target_value = result.get(OPTIMIZATION_TARGET, 0)
 
-            sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', []) if f[0] in {k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, dict) and v.get('enable', False)}])
-            print(f"  Trial #{trial.number:3d} | "
-                  f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
-                  f"净值={result['cumulative_net_value']:.2f} | "
-                  f"年化={result['annual_return']:.2f}% | "
-                  f"回撤={result['max_drawdown']:.2f}% | "
-                  f"夏普={result['sharpe_ratio']:.2f} | "
-                  f"周期={params.get('holding_period', '-')} | "
-                  f"持仓={params.get('max_holding_count', '-')} | "
-                  f"偏移={params.get('offset', '-')}"
-                  f"{' | 因子=' + sf_str if sf_str else ''}")
+        # Trial 摘要在 redirect_stdout 块外打印，用户可见
+        # 修复: 筛选因子名称过滤条件改为同时匹配 tuple 和 dict 类型
+        sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items()
+                    if isinstance(v, tuple) or (isinstance(v, dict) and v.get('enable', False))}
+        sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', [])
+                           if f[0] in sf_names])
+        logger.info(
+            f"Trial #{trial.number:3d} | "
+            f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
+            f"净值={result['cumulative_net_value']:.2f} | "
+            f"年化={result['annual_return']:.2f}% | "
+            f"回撤={result['max_drawdown']:.2f}% | "
+            f"夏普={result['sharpe_ratio']:.2f} | "
+            f"周期={params.get('holding_period', '-')} | "
+            f"持仓={params.get('max_holding_count', '-')} | "
+            f"偏移={params.get('offset', '-')}"
+            f"{' | 因子=' + sf_str if sf_str else ''}"
+        )
 
-            return target_value
+        return target_value
 
     def optimize(self, n_trials=None):
         n_trials = n_trials or N_TRIALS
 
-        print("\n" + "=" * 80)
-        print("贝叶斯优化参数搜索 (Optuna TPE)")
-        print("=" * 80)
+        logger.info("\n" + "=" * 80)
+        logger.info("贝叶斯优化参数搜索 (Optuna TPE)")
+        logger.info("=" * 80)
 
         enabled_params = [k for k, v in SEARCH_SPACE.items() if v.get('enable', False)]
         enabled_sf = [k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, tuple) or v.get('enable', False)]
         enabled_pf = [k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)]
         enabled_postf = [k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)]
 
-        print(f"优化目标: {OPTIMIZATION_TARGET} ({OPTIMIZATION_DIRECTION})")
-        print(f"搜索次数: {n_trials}")
-        print(f"基础参数搜索: {enabled_params}")
-        print(f"筛选因子搜索: {enabled_sf}")
-        print(f"前置过滤搜索: {enabled_pf}")
-        print(f"后置过滤搜索: {enabled_postf}")
-        print("=" * 80)
+        logger.info(f"优化目标: {OPTIMIZATION_TARGET} ({OPTIMIZATION_DIRECTION})")
+        logger.info(f"搜索次数: {n_trials}")
+        logger.info(f"并行度: {N_JOBS}")
+        logger.info(f"基础参数搜索: {enabled_params}")
+        logger.info(f"筛选因子搜索: {enabled_sf}")
+        logger.info(f"前置过滤搜索: {enabled_pf}")
+        logger.info(f"后置过滤搜索: {enabled_postf}")
+        logger.info("=" * 80)
 
         self._precalculate_factors()
 
@@ -917,24 +964,24 @@ class BayesianOptimizer:
             study_name='fund_rotation_bayesian',
         )
 
-        study.optimize(self._objective, n_trials=n_trials, show_progress_bar=True)
+        study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS, show_progress_bar=True)
 
         self.study = study
 
-        print("\n" + "=" * 80)
-        print("贝叶斯优化完成")
-        print("=" * 80)
-        print(f"最优 Trial #{study.best_trial.number}")
-        print(f"最优 {OPTIMIZATION_TARGET}: {study.best_value:.4f}")
-        print("最优参数:")
+        logger.info("\n" + "=" * 80)
+        logger.info("贝叶斯优化完成")
+        logger.info("=" * 80)
+        logger.info(f"最优 Trial #{study.best_trial.number}")
+        logger.info(f"最优 {OPTIMIZATION_TARGET}: {study.best_value:.4f}")
+        logger.info("最优参数:")
         for k, v in study.best_params.items():
-            print(f"  {k}: {v}")
+            logger.info(f"  {k}: {v}")
 
         return study
 
     def save_results(self):
         if not self.trial_results:
-            print("没有结果可保存")
+            logger.info("没有结果可保存")
             return
 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -963,11 +1010,11 @@ class BayesianOptimizer:
 
         csv_path = os.path.join(OUTPUT_DIR, f'bayesian_results_{timestamp}.csv')
         df.to_csv(csv_path, index=False, encoding='utf-8-sig')
-        print(f"\n所有结果已保存: {csv_path}")
+        logger.info(f"所有结果已保存: {csv_path}")
 
         top10_path = os.path.join(OUTPUT_DIR, f'bayesian_top10_{timestamp}.csv')
         df.head(10).to_csv(top10_path, index=False, encoding='utf-8-sig')
-        print(f"Top 10 结果已保存: {top10_path}")
+        logger.info(f"Top 10 结果已保存: {top10_path}")
 
         if self.study:
             best_params_path = os.path.join(OUTPUT_DIR, f'bayesian_best_params_{timestamp}.txt')
@@ -1012,13 +1059,13 @@ class BayesianOptimizer:
                     for col in df.columns:
                         f.write(f"  {col}: {row[col]}\n")
 
-            print(f"最优参数报告已保存: {best_params_path}")
+            logger.info(f"最优参数报告已保存: {best_params_path}")
 
         return csv_path
 
     def generate_optuna_plots(self):
         if not self.study:
-            print("没有优化结果，无法生成图表")
+            logger.info("没有优化结果，无法生成图表")
             return
 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1029,50 +1076,50 @@ class BayesianOptimizer:
             fig_history = optuna.visualization.plot_optimization_history(self.study)
             history_path = os.path.join(OUTPUT_DIR, f'optuna_history_{timestamp}.html')
             fig_history.write_html(history_path)
-            print(f"优化历史图已保存: {history_path}")
+            logger.info(f"优化历史图已保存: {history_path}")
 
             if len(self.study.trials) > 1:
                 try:
                     fig_importance = optuna.visualization.plot_param_importances(self.study)
                     importance_path = os.path.join(OUTPUT_DIR, f'optuna_importance_{timestamp}.html')
                     fig_importance.write_html(importance_path)
-                    print(f"参数重要性图已保存: {importance_path}")
+                    logger.info(f"参数重要性图已保存: {importance_path}")
                 except Exception:
-                    print("参数重要性图生成失败（可能试验次数不足）")
+                    logger.warning("参数重要性图生成失败（可能试验次数不足）")
 
             try:
                 fig_slice = optuna.visualization.plot_slice(self.study)
                 slice_path = os.path.join(OUTPUT_DIR, f'optuna_slice_{timestamp}.html')
                 fig_slice.write_html(slice_path)
-                print(f"参数关系图已保存: {slice_path}")
+                logger.info(f"参数关系图已保存: {slice_path}")
             except Exception:
-                print("参数关系图生成失败")
+                logger.warning("参数关系图生成失败")
 
             try:
                 fig_parallel = optuna.visualization.plot_parallel_coordinate(self.study)
                 parallel_path = os.path.join(OUTPUT_DIR, f'optuna_parallel_{timestamp}.html')
                 fig_parallel.write_html(parallel_path)
-                print(f"平行坐标图已保存: {parallel_path}")
+                logger.info(f"平行坐标图已保存: {parallel_path}")
             except Exception:
-                print("平行坐标图生成失败")
+                logger.warning("平行坐标图生成失败")
 
         except ImportError:
-            print("缺少 plotly 库，无法生成交互式图表。安装: pip install plotly")
+            logger.warning("缺少 plotly 库，无法生成交互式图表。安装: pip install plotly")
 
 
 def main():
-    print("=" * 80)
-    print("贝叶斯优化参数搜索程序 (Optuna)")
-    print("=" * 80)
+    logger.info("=" * 80)
+    logger.info("贝叶斯优化参数搜索程序 (Optuna)")
+    logger.info("=" * 80)
 
     optimizer = BayesianOptimizer(config)
     study = optimizer.optimize()
     optimizer.save_results()
     optimizer.generate_optuna_plots()
 
-    print("\n" + "=" * 80)
-    print("全部完成！")
-    print("=" * 80)
+    logger.info("\n" + "=" * 80)
+    logger.info("全部完成！")
+    logger.info("=" * 80)
 
 
 if __name__ == '__main__':

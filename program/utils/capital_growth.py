@@ -709,7 +709,7 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
 
 
 
-def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
+def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, fund_data=None, verbose=True):
     """
     根据选定的基金和调仓周期，计算资金曲线
     在每个调仓日重新选择基金
@@ -719,57 +719,63 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     offset (int): 调仓起始偏移天数
     notifier (WeChatNotifier): 企业微信通知器（可选）
     alarm_mode (bool): 是否为告警模式（True:只记录最新调仓, False:记录所有历史调仓）
+    fund_data (dict): 预加载的基金数据字典（可选，传入时跳过 HDF 加载，优化器批量调用时应使用）
+    verbose (bool): 是否输出详细日志（优化器批量调用时应设为 False）
 
     Returns:
     tuple: (pd.DataFrame: 资金曲线数据, dict: 最后一次调仓信息)
     """
     fund_path = config.data_config.get('fund_path')
-    if config.data_config.get('use_bayesian_cache', False):
-        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
-        if not os.path.exists(fund_data_file):
+    if fund_data is None:
+        if config.data_config.get('use_bayesian_cache', False):
+            fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
+            if not os.path.exists(fund_data_file):
+                fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+        else:
             fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-    else:
-        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-    fund_data = load_from_hdf(fund_data_file)
+        fund_data = load_from_hdf(fund_data_file)
     
-    # 设置日志记录器
-    log_dir = os.path.join(fund_path, '..', '..', 'data', 'logs')
-    os.makedirs(log_dir, exist_ok=True)
-    
+    # 设置日志记录器（verbose=False 时仅保留文件日志，不创建控制台 handler）
     strategy_name = getattr(config, 'backtest_name', 'default')
-    safe_name = ''.join(c for c in strategy_name if c.isalnum() or c in ('_', '-', '（', '）'))
-    log_file = os.path.join(log_dir, f'{safe_name}.log')
-    
     logger = logging.getLogger(f'rebalance_{offset}')
     logger.setLevel(logging.INFO)
     logger.handlers = []
     
-    fh = logging.FileHandler(log_file, mode='a', encoding='utf-8')
-    fh.setLevel(logging.INFO)
-    ch = logging.StreamHandler()
-    ch.setLevel(logging.INFO)
-    
-    formatter = logging.Formatter('%(message)s')
-    fh.setFormatter(formatter)
-    ch.setFormatter(formatter)
-    
-    logger.addHandler(fh)
-    logger.addHandler(ch)
-    
-    logger.info(f"\n{'='*60}")
-    logger.info(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    logger.info(f"策略: {strategy_name}")
-    logger.info(f"{'='*60}")
+    if verbose:
+        log_dir = os.path.join(fund_path, '..', '..', 'data', 'logs')
+        os.makedirs(log_dir, exist_ok=True)
+        safe_name = ''.join(c for c in strategy_name if c.isalnum() or c in ('_', '-', '（', '）'))
+        log_file = os.path.join(log_dir, f'{safe_name}.log')
+        
+        fh = logging.FileHandler(log_file, mode='a', encoding='utf-8')
+        fh.setLevel(logging.INFO)
+        ch = logging.StreamHandler()
+        ch.setLevel(logging.INFO)
+        
+        formatter = logging.Formatter('%(message)s')
+        fh.setFormatter(formatter)
+        ch.setFormatter(formatter)
+        
+        logger.addHandler(fh)
+        logger.addHandler(ch)
+        
+        logger.info(f"\n{'='*60}")
+        logger.info(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        logger.info(f"策略: {strategy_name}")
+        logger.info(f"{'='*60}")
 
     if not fund_data:
-        print("❌ 未能加载基金数据，无法进行回测")
+        if verbose:
+            print("未能加载基金数据，无法进行回测")
         return pd.DataFrame()
 
-    print(f"✅ 成功加载 {len(fund_data)} 只基金的数据")
+    if verbose:
+        print(f"成功加载 {len(fund_data)} 只基金的数据")
 
     rebalance_days = config.holding_period
     
-    print(f"🧮 调仓周期: {rebalance_days} ")
+    if verbose:
+        print(f"调仓周期: {rebalance_days} ")
     
     # 获取所有交易日
     all_dates = set()
@@ -779,7 +785,9 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     
     # 按日期排序
     sorted_dates = sorted(list(all_dates))
-    print(f"🧮 总交易天数 {len(sorted_dates)}")
+    date_to_idx = {d: i for i, d in enumerate(sorted_dates)}  # O(1) 日期索引查找
+    if verbose:
+        print(f"总交易天数 {len(sorted_dates)}")
     
     # 初始化结果列表
     capital_curve = []
@@ -795,7 +803,8 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     # 获取第一个调仓日（考虑offset偏移）
     first_rebalance_idx = min(offset, len(sorted_dates) - 1)
     next_rebalance_date = sorted_dates[first_rebalance_idx] if sorted_dates else None
-    print(f"第一个调仓日: {next_rebalance_date} (偏移天数: {offset})")
+    if verbose:
+        print(f"第一个调仓日: {next_rebalance_date} (偏移天数: {offset})")
     
     # 获取配置参数
     pre_filter_factors = config.factor_config.get('pre_filter_factors', [])
@@ -808,14 +817,15 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     enable_min_shares = config.enable_min_shares if hasattr(config, 'enable_min_shares') else True
     keep_holding_on_empty = config.keep_holding_on_empty if hasattr(config, 'keep_holding_on_empty') else True
 
-    print(f"🧮 配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")
-    print(f"⚙️ 资金重新分配开启 {reallocate_funds}")
-    # 修复 P0-04: 打印 enable_min_shares 真实值，避免"日志与行为"不一致
-    print(f"⚙️ A股交易规则: 最低{min_shares}股/手，{'强制' if enable_min_shares else '不强制'}取整，闲置现金独立核算")
-    print(f"⚙️ 选不出基金时: {'继续持有旧仓' if keep_holding_on_empty else '空仓转现金'}")
+    if verbose:
+        print(f"配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")
+        print(f"资金重新分配开启 {reallocate_funds}")
+        # 修复 P0-04: 打印 enable_min_shares 真实值，避免"日志与行为"不一致
+        print(f"A股交易规则: 最低{min_shares}股/手，{'强制' if enable_min_shares else '不强制'}取整，闲置现金独立核算")
+        print(f"选不出基金时: {'继续持有旧仓' if keep_holding_on_empty else '空仓转现金'}")
     
     # 循环处理每个交易日
-    for date in tqdm(sorted_dates, desc="回测进度"):
+    for date in tqdm(sorted_dates, desc="回测进度", disable=not verbose):
         is_rebalance_day = False
         old_holdings = current_holdings.copy() if current_holdings else {}
         
@@ -951,7 +961,7 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
                             
                             if not alarm_mode:
                                 logger.info("")
-                                logger.info(f"📅 {date} 调仓计算过程:")
+                                logger.info(f"{date} 调仓计算过程:")
                                 logger.info(f"  可用资金: {available_capital:,.2f} (闲置现金 {cash + actual_capital_used + buy_fee - sell_proceeds_after_fee:,.2f} + 卖出回收 {sell_proceeds_after_fee:,.2f})")
                                 for stock_detail in rebalance_detail['stocks']:
                                     if stock_detail['status'] == '买入':
@@ -984,11 +994,11 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
                     cash = cash + sell_proceeds - sell_fee
                     current_holdings = {}
                 
-                current_date_idx = sorted_dates.index(date)
+                current_date_idx = date_to_idx[date]
                 if current_date_idx + rebalance_days < len(sorted_dates):
                     next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
             else:
-                current_date_idx = sorted_dates.index(date)
+                current_date_idx = date_to_idx[date]
                 if current_date_idx + rebalance_days < len(sorted_dates):
                     next_rebalance_date = sorted_dates[current_date_idx + rebalance_days]
                 else:
@@ -1037,7 +1047,8 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
                 'is_rebalance_day': is_rebalance_day
             })
         else:
-            print(f"{date}:⚠️ 非调仓日且没有持仓，跳过记录")
+            if verbose:
+                print(f"{date}: 非调仓日且没有持仓，跳过记录")
         
         # 递增当前持仓天数（在记录后递增，确保调仓日记录为0）
         current_period_days += 1
@@ -1047,10 +1058,12 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False):
     
     if not capital_df.empty:
         capital_df['cumulative_return'] = (capital_df['capital'] / config.initial_usdt - 1) * 100
-        print(f"\n✅ 回测完成，最终资金 {current_capital:.2f}")
-        print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
+        if verbose:
+            print(f"\n回测完成，最终资金 {current_capital:.2f}")
+            print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
     else:
-        print("❌ 回测完成，但没有生成资金曲线数据")
+        if verbose:
+            print("回测完成，但没有生成资金曲线数据")
     
     if last_rebalance_info:
         logger.info("")
