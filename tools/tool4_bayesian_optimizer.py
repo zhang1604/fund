@@ -62,7 +62,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 500  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 5  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
@@ -721,11 +721,15 @@ class BayesianOptimizer:
         os.makedirs(cache_dir, exist_ok=True)
         temp_hdf_path = os.path.join(cache_dir, 'fund_data_with_factors_bayesian.h5')
 
+        # 与 calc_factors 保持一致：删除所有基于未来数据的派生列，防止未来函数泄漏
+        future_columns = ['下周期每天涨跌幅', '下日_开盘买入涨跌幅', '下日_是否交易', '下日_开盘涨停']
+
         logger.info(f"保存预计算因子数据到: {temp_hdf_path}")
         try:
             with pd.HDFStore(temp_hdf_path, mode='w', complevel=9, complib='blosc') as store:
                 for symbol, df in self.fund_data.items():
-                    store.put(symbol, df, format='table')
+                    df_clean = df.drop(columns=[c for c in future_columns if c in df.columns])
+                    store.put(symbol, df_clean, format='table')
             logger.info("预计算因子数据已保存")
         except Exception as e:
             logger.error(f"保存预计算因子数据失败: {e}")

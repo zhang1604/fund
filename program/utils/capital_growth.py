@@ -815,7 +815,7 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     min_shares = config.min_shares if hasattr(config, 'min_shares') else 100
     # 修复 P0-04: 与内层循环保持一致，A 股真实场景下默认应取整
     enable_min_shares = config.enable_min_shares if hasattr(config, 'enable_min_shares') else True
-    keep_holding_on_empty = config.keep_holding_on_empty if hasattr(config, 'keep_holding_on_empty') else True
+    keep_holding_on_empty = config.keep_holding_on_empty if hasattr(config, 'keep_holding_on_empty') else False
 
     if verbose:
         print(f"配置参数 - 前置过滤: {len(pre_filter_factors)}, 后置过滤: {len(post_filter_factors)}, 筛选因子 {len(screening_factors)}, 最大持仓 {max_holding}")

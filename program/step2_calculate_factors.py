@@ -38,6 +38,24 @@ def load_from_hdf(file_path):
         print(f"❌ 从HDF文件加载数据失败: {str(e)}")
         return {}
 
+def _import_factor(factor_name):
+    """
+    导入因子模块，兼容 factors/ 和 factors/Alpha_factors/ 两种路径
+
+    Parameters:
+    factor_name (str): 因子模块名称
+
+    Returns:
+    module or None: 因子模块，导入失败返回 None
+    """
+    for module_path in [f'factors.{factor_name}', f'factors.Alpha_factors.{factor_name}']:
+        try:
+            return importlib.import_module(module_path)
+        except Exception:
+            continue
+    return None
+
+
 def pre_filter(df, pre_filter_factors):
     """
     前置过滤因子计算
@@ -56,7 +74,10 @@ def pre_filter(df, pre_filter_factors):
             continue
         
         try:
-            factor_module = importlib.import_module(f'factors.{factor_name}')
+            factor_module = _import_factor(factor_name)
+            if factor_module is None:
+                print(f"❌ 无法导入前置过滤因子 {factor_name}，已尝试: factors/{factor_name}.py 和 factors/Alpha_factors/{factor_name}.py")
+                continue
             signal_func = getattr(factor_module, 'signal')
             df = signal_func(df, factor_param, factor_col_name)
             df[factor_col_name] = df[factor_col_name].fillna(0)
@@ -85,7 +106,10 @@ def daily_change(df):
 def factor_calculation(df, screening_factors):
     for factor_name, sort_order, factor_param, weight in screening_factors:
         try:
-            factor_module = importlib.import_module(f'factors.{factor_name}')
+            factor_module = _import_factor(factor_name)
+            if factor_module is None:
+                print(f"❌ 无法导入筛选因子 {factor_name}，已尝试: factors/{factor_name}.py 和 factors/Alpha_factors/{factor_name}.py")
+                continue
             signal_func = getattr(factor_module, 'signal')
             factor_col_name = f'{factor_name}_{factor_param}'
             
@@ -109,7 +133,10 @@ def post_filtering(df, post_filter_factors):
     """
     for factor_name, factor_param, filter_rule, keep_condition in post_filter_factors:
         try:
-            factor_module = importlib.import_module(f'factors.{factor_name}')
+            factor_module = _import_factor(factor_name)
+            if factor_module is None:
+                print(f"❌ 无法导入后置过滤因子 {factor_name}，已尝试: factors/{factor_name}.py 和 factors/Alpha_factors/{factor_name}.py")
+                continue
             signal_func = getattr(factor_module, 'signal')
             factor_col_name = f'{factor_name}_{factor_param}'
             
