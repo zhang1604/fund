@@ -9,13 +9,13 @@ import matplotlib.pyplot as plt
 import matplotlib
 import os
 import sys
+import logging
 from datetime import datetime
 from pathlib import Path
 import warnings
 
-from pandas.core.missing import F
-
-warnings.filterwarnings('ignore')
+warnings.filterwarnings('ignore', category=FutureWarning)
+warnings.filterwarnings('ignore', category=DeprecationWarning)
 
 # 添加项目根目录到Python路径
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -24,8 +24,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 matplotlib.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
 matplotlib.rcParams['axes.unicode_minus'] = False
 
+# 配置日志
+logger = logging.getLogger('tool3_param_optimizer')
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S'))
+    logger.addHandler(_handler)
+
 # 导入必要的模块
 import config
+from program.step1_prepare_data import prepare_data
 from program.step2_calculate_factors import calc_factors
 from program.step3_select_fund import load_from_hdf, calculate_capital_growth
 from program.step4_simulate_performance import evaluate_strategy_detailed
@@ -77,47 +86,93 @@ POST_FILTER_CONFIG = {
 
 # ====================================================================================================
 
-# 创建输出目录
+# 创建输出目录（修复 5.1: 使用 Path 确保跨平台兼容性）
 program_name = 'test'
-output_dir = f'data\参数调优结果\{program_name}'
+output_dir = str(Path(__file__).resolve().parent.parent / 'data' / '参数调优结果' / program_name)
 os.makedirs(output_dir, exist_ok=True)
 
 # ====================================================================================================
 
 
+class TempConfig:
+    """
+    临时配置对象（修复 5.3: 从匿名内部类提升为模块级类，添加属性声明提升类型安全）
+
+    用于参数优化时创建配置副本，避免修改原始 config 模块。
+    """
+    # 持仓配置
+    holding_period: int
+    max_holding_count: int
+    reallocate_funds: bool
+    offset_list: list
+    min_shares: int
+    enable_min_shares: bool
+    keep_holding_on_empty: bool
+    # 因子配置
+    factor_config: dict
+    # 资金和费用配置
+    initial_usdt: float
+    spot_c_rate: float
+    # 数据配置
+    fund_path: str
+    data_config: dict
+    backtest_time_config: dict
+    # 策略配置
+    backtest_name: str
+
+
 class ParameterOptimizer:
     """参数优化器"""
-    
-    def __init__(self, base_config):
+
+    def __init__(self, base_config, fund_data=None):
         """
         初始化参数优化器
-        
+
         Parameters:
         base_config (module): 基础配置模块
+        fund_data (dict): 预加载的基金数据（可选，传入时跳过 load_fund_data）
         """
         self.base_config = base_config
-        self.results = []
+        self.results = []  # 仅存储指标，不存储 capital_curve（修复 2.1）
+        self._capital_curves = {}  # 独立存储 capital_curve，绘图后释放（修复 2.1/2.3）
+        self._next_curve_id = 0
         self.fund_data = None
-        self.load_fund_data()
-    
+        # 修复 4.4: 不在 __init__ 强制加载，改为延迟加载或复用传入的数据
+        if fund_data is not None:
+            self.fund_data = fund_data
+            logger.info(f"复用预加载的基金数据: {len(fund_data)} 只基金")
+        else:
+            self.load_fund_data()
+
     def load_fund_data(self):
-        """加载基金数据（从step3计算好的因子数据）"""
+        """
+        加载基金数据并验证缓存一致性
+
+        修复 1.2: 调用 prepare_data + calc_factors 确保缓存与当前 config.py 一致
+        修复 1.1/2.2: 加载后由 run_backtest 通过 fund_data 参数复用，避免重复磁盘 I/O
+        """
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-        print(f"正在加载基金数据: {fund_data_file}")
+
+        # 修复 1.2: 确保缓存与当前 config 一致
+        logger.info("验证并准备数据缓存（确保与当前 config 一致）...")
+        prepare_data(self.base_config)
+        calc_factors(self.base_config)
+
+        logger.info(f"加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
-        print(f"成功加载 {len(self.fund_data)} 只基金的数据")
+        logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
     
     def _create_temp_config(self):
         """
-        创建临时配置对象（避免使用deepcopy）
-        
+        创建临时配置对象
+
+        修复 1.4: 使用 deepcopy 替代浅拷贝，防止因子列表交叉污染
+        修复 5.3: TempConfig 提升为模块级类，添加属性声明提升类型安全
+
         Returns:
-        TempConfig: 临时配置对象
+            TempConfig: 临时配置对象
         """
-        class TempConfig:
-            pass
-        
         temp_config = TempConfig()
 
         # 复制基础配置的所有属性
@@ -125,10 +180,12 @@ class ParameterOptimizer:
         temp_config.max_holding_count = self.base_config.max_holding_count
         temp_config.reallocate_funds = self.base_config.reallocate_funds
         temp_config.offset_list = self.base_config.offset_list.copy() if hasattr(self.base_config, 'offset_list') else [0]
+        # 修复 1.4: deepcopy 防止因子元组列表交叉污染
+        import copy as _copy
         temp_config.factor_config = {
-            'screening_factors': self.base_config.factor_config.get('screening_factors', []).copy(),
-            'pre_filter_factors': self.base_config.factor_config.get('pre_filter_factors', []).copy(),
-            'post_filter_factors': self.base_config.factor_config.get('post_filter_factors', []).copy(),
+            'screening_factors': _copy.deepcopy(self.base_config.factor_config.get('screening_factors', [])),
+            'pre_filter_factors': _copy.deepcopy(self.base_config.factor_config.get('pre_filter_factors', [])),
+            'post_filter_factors': _copy.deepcopy(self.base_config.factor_config.get('post_filter_factors', [])),
         }
         temp_config.initial_usdt = self.base_config.initial_usdt
         temp_config.spot_c_rate = self.base_config.spot_c_rate
@@ -144,37 +201,46 @@ class ParameterOptimizer:
     
     def run_backtest(self, config_params):
         """
-        运行单次回测
-        
+        运行单次回测（纯内存数据流，无磁盘 I/O）
+
+        修复 1.1/3.1: 传入 self.fund_data 避免每次迭代从磁盘重新加载
+        修复 3.2: skip_chart=True 跳过 Plotly HTML 生成
+        修复 3.3: verbose=False 抑制回测内部冗余输出
+        修复 4.2: 异常使用 logger.exception 记录完整堆栈
+        修复 5.4: 移除多余的 performance_results 字典
+
         Parameters:
         config_params (dict): 配置参数
-        
+
         Returns:
-        dict: 回测结果
+        dict: 回测结果，失败返回 None
         """
-        # 创建临时配置对象（不使用deepcopy，避免模块对象无法序列化的问题）
         temp_config = self._create_temp_config()
-        
-        # 更新配置参数
+
         for key, value in config_params.items():
             setattr(temp_config, key, value)
-        
-        # 运行回测
+
         try:
-            capital_result = calculate_capital_growth(temp_config, offset=config_params.get('offset', 0))
-            
-            # 从元组中提取资金曲线DataFrame
+            # 修复 1.1/3.1: 传入内存中的 fund_data，避免磁盘重载
+            capital_result = calculate_capital_growth(
+                temp_config,
+                offset=config_params.get('offset', 0),
+                fund_data=self.fund_data,
+                verbose=False,  # 修复 3.3: 抑制回测内部海量输出
+            )
+
             capital_df = capital_result[0] if isinstance(capital_result, tuple) else capital_result
-            
+
             if capital_df.empty:
                 return None
-            
-            # 评估策略表现
-            performance_results = {'capital_curve': capital_df}
-            evaluation_results = evaluate_strategy_detailed(performance_results['capital_curve'], None, temp_config, None, None)
+
+            # 修复 3.2: skip_chart=True 避免每次迭代生成 Plotly HTML
+            # 修复 5.4: 直接传 capital_df，移除多余的 performance_results 字典
+            evaluation_results = evaluate_strategy_detailed(
+                capital_df, None, temp_config, None, None, skip_chart=True
+            )
             eval_result = evaluation_results['evaluation']
-            
-            # 提取关键指标
+
             result = {
                 'config': config_params,
                 'capital_curve': capital_df,
@@ -187,18 +253,42 @@ class ParameterOptimizer:
                 'winning_periods': eval_result['winning_periods'],
                 'losing_periods': eval_result['losing_periods'],
             }
-            
-            # 计算综合评分（年化收益/回撤比）
+
             if eval_result['max_drawdown'] != 0:
                 result['score'] = eval_result['annual_return'] / abs(eval_result['max_drawdown'])
             else:
                 result['score'] = eval_result['annual_return']
-            
+
+            # 修复 2.1: capital_curve 分离到独立字典，self.results 只存指标
+            # 绘图方法通过 capital_curve_id 引用，绘图完成后释放
+            curve_id = self._next_curve_id
+            self._next_curve_id += 1
+            self._capital_curves[curve_id] = capital_df
+            result['capital_curve_id'] = curve_id
+            # 保留 capital_curve 引用用于本轮绘图（绘图方法会从 results 提取）
+            result['capital_curve'] = capital_df
+
             return result
-            
+
         except Exception as e:
-            print(f"回测失败: {str(e)}")
+            # 修复 4.2: 使用 logger.exception 记录完整堆栈，而非静默吞没
+            logger.exception(f"回测失败 (config={config_params}): {e}")
             return None
+
+    def _release_capital_curves(self, results):
+        """
+        绘图后释放 capital_curve 内存（修复 2.3）
+
+        Parameters:
+        results (list): 已完成绘图的 result 列表
+        """
+        for r in results:
+            curve_id = r.get('capital_curve_id')
+            if curve_id is not None and curve_id in self._capital_curves:
+                del self._capital_curves[curve_id]
+            # 从 result 中也移除 capital_curve 引用
+            if 'capital_curve' in r:
+                del r['capital_curve']
     
     def optimize_holding_period(self, period_range):
         """
@@ -207,15 +297,15 @@ class ParameterOptimizer:
         Parameters:
         period_range (list): 持仓周期范围，如 [3, 5, 7, 10, 15, 20]
         """
-        print(f"\n{'='*80}")
-        print("开始优化持仓周期参数 (holding_period)")
-        print(f"搜索范围: {period_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info("开始优化持仓周期参数 (holding_period)")
+        logger.info(f"搜索范围: {period_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for period in period_range:
-            print(f"\n测试持仓周期: {period} 天")
+            logger.info(f"测试持仓周期: {period} 天")
             
             config_params = {
                 'holding_period': period,
@@ -228,7 +318,7 @@ class ParameterOptimizer:
             
             if result:
                 results.append(result)
-                print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
@@ -238,12 +328,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_holding_period_results(results)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优持仓周期: {best_result['config']['holding_period']} 天")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优持仓周期: {best_result['config']['holding_period']} 天")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -255,15 +347,15 @@ class ParameterOptimizer:
         Parameters:
         count_range (list): 最大持仓数量范围，如 [3, 5, 8, 10, 15, 20]
         """
-        print(f"\n{'='*80}")
-        print("开始优化最大持仓基金数量参数 (max_holding_count)")
-        print(f"搜索范围: {count_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info("开始优化最大持仓基金数量参数 (max_holding_count)")
+        logger.info(f"搜索范围: {count_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for count in count_range:
-            print(f"\n测试最大持仓数量: {count}")
+            logger.info(f"测试最大持仓数量: {count}")
             
             config_params = {
                 'holding_period': self.base_config.holding_period,
@@ -276,7 +368,7 @@ class ParameterOptimizer:
             
             if result:
                 results.append(result)
-                print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
@@ -286,12 +378,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_max_holding_count_results(results)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优最大持仓数量: {best_result['config']['max_holding_count']}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优最大持仓数量: {best_result['config']['max_holding_count']}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -300,14 +394,14 @@ class ParameterOptimizer:
         """
         优化资金重新分配参数
         """
-        print(f"\n{'='*80}")
-        print("开始优化资金重新分配参数 (reallocate_funds)")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info("开始优化资金重新分配参数 (reallocate_funds)")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for reallocate in [True, False]:
-            print(f"\n测试资金重新分配: {'启用（满仓）' if reallocate else '禁用（部分仓位）'}")
+            logger.info(f"测试资金重新分配: {'启用（满仓）' if reallocate else '禁用（部分仓位）'}")
             
             config_params = {
                 'holding_period': self.base_config.holding_period,
@@ -320,7 +414,7 @@ class ParameterOptimizer:
             
             if result:
                 results.append(result)
-                print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
@@ -330,12 +424,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_reallocate_funds_results(results)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优资金重新分配: {'启用（满仓）' if best_result['config']['reallocate_funds'] else '禁用（部分仓位）'}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优资金重新分配: {'启用（满仓）' if best_result['config']['reallocate_funds'] else '禁用（部分仓位）'}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -347,15 +443,15 @@ class ParameterOptimizer:
         Parameters:
         offset_range (list): 偏移天数范围，如 [0, 1, 2, 3, 4]
         """
-        print(f"\n{'='*80}")
-        print("开始优化调仓起始偏移天数参数 (offset_list)")
-        print(f"搜索范围: {offset_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info("开始优化调仓起始偏移天数参数 (offset_list)")
+        logger.info(f"搜索范围: {offset_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for offset in offset_range:
-            print(f"\n测试偏移天数: {offset}")
+            logger.info(f"测试偏移天数: {offset}")
             
             config_params = {
                 'holding_period': self.base_config.holding_period,
@@ -368,7 +464,7 @@ class ParameterOptimizer:
             
             if result:
                 results.append(result)
-                print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
@@ -378,12 +474,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_offset_list_results(results)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优偏移天数: {best_result['config']['offset']}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优偏移天数: {best_result['config']['offset']}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -398,19 +496,19 @@ class ParameterOptimizer:
         rule_range (list): 过滤规则范围
         keep_condition_range (list): keep_condition范围
         """
-        print(f"\n{'='*80}")
-        print(f"开始优化前置过滤因子: {factor_name}")
-        print(f"参数范围: {param_range}")
-        print(f"规则范围: {rule_range}")
-        print(f"Keep条件范围: {keep_condition_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info(f"开始优化前置过滤因子: {factor_name}")
+        logger.info(f"参数范围: {param_range}")
+        logger.info(f"规则范围: {rule_range}")
+        logger.info(f"Keep条件范围: {keep_condition_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for param in param_range:
             for rule in rule_range:
                 for keep_condition in keep_condition_range:
-                    print(f"\n测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
+                    logger.info(f"测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
                     
                     # 更新前置过滤因子配置
                     temp_config = self._create_temp_config()
@@ -430,7 +528,7 @@ class ParameterOptimizer:
                     
                     if result:
                         results.append(result)
-                        print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                        logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                               f"年化收益: {result['annual_return']:.2f}%, "
                               f"最大回撤: {result['max_drawdown']:.2f}%, "
                               f"综合评分: {result['score']:.2f}")
@@ -440,12 +538,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_pre_filter_results(results, factor_name)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优前置过滤因子参数: {factor_name}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优前置过滤因子参数: {factor_name}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -459,17 +559,17 @@ class ParameterOptimizer:
         param_range (list): 因子参数范围
         weight_range (list): 因子权重范围
         """
-        print(f"\n{'='*80}")
-        print(f"开始优化筛选因子: {factor_name}")
-        print(f"参数范围: {param_range}")
-        print(f"权重范围: {weight_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info(f"开始优化筛选因子: {factor_name}")
+        logger.info(f"参数范围: {param_range}")
+        logger.info(f"权重范围: {weight_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for param in param_range:
             for weight in weight_range:
-                print(f"\n测试参数组合: param={param}, weight={weight}")
+                logger.info(f"测试参数组合: param={param}, weight={weight}")
                 
                 # 更新筛选因子配置
                 temp_config = self._create_temp_config()
@@ -489,7 +589,7 @@ class ParameterOptimizer:
                 
                 if result:
                     results.append(result)
-                    print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                    logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                           f"年化收益: {result['annual_return']:.2f}%, "
                           f"最大回撤: {result['max_drawdown']:.2f}%, "
                           f"综合评分: {result['score']:.2f}")
@@ -499,12 +599,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_screening_factor_results(results, factor_name)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优筛选因子参数: {factor_name}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优筛选因子参数: {factor_name}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -519,19 +621,19 @@ class ParameterOptimizer:
         rule_range (list): 过滤规则范围
         keep_condition_range (list): keep_condition范围
         """
-        print(f"\n{'='*80}")
-        print(f"开始优化后置过滤因子: {factor_name}")
-        print(f"参数范围: {param_range}")
-        print(f"规则范围: {rule_range}")
-        print(f"Keep条件范围: {keep_condition_range}")
-        print(f"{'='*80}")
+        logger.info(f"{'='*80}")
+        logger.info(f"开始优化后置过滤因子: {factor_name}")
+        logger.info(f"参数范围: {param_range}")
+        logger.info(f"规则范围: {rule_range}")
+        logger.info(f"Keep条件范围: {keep_condition_range}")
+        logger.info(f"{'='*80}")
         
         results = []
         
         for param in param_range:
             for rule in rule_range:
                 for keep_condition in keep_condition_range:
-                    print(f"\n测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
+                    logger.info(f"测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
                     
                     # 更新后置过滤因子配置
                     temp_config = self._create_temp_config()
@@ -551,7 +653,7 @@ class ParameterOptimizer:
                     
                     if result:
                         results.append(result)
-                        print(f"  累计净值: {result['cumulative_net_value']:.2f}, "
+                        logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
                               f"年化收益: {result['annual_return']:.2f}%, "
                               f"最大回撤: {result['max_drawdown']:.2f}%, "
                               f"综合评分: {result['score']:.2f}")
@@ -561,12 +663,14 @@ class ParameterOptimizer:
         
         # 绘制结果
         self._plot_post_filter_results(results, factor_name)
+        # 修复 2.3: 绘图后释放 capital_curve 内存
+        self._release_capital_curves(results)
         
         # 返回最优参数
         if results:
             best_result = max(results, key=lambda x: x['score'])
-            print(f"\n最优后置过滤因子参数: {factor_name}")
-            print(f"综合评分: {best_result['score']:.2f}")
+            logger.info(f"最优后置过滤因子参数: {factor_name}")
+            logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
         return None
@@ -641,7 +745,7 @@ class ParameterOptimizer:
         filename = f'param_search_holding_period_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def _plot_max_holding_count_results(self, results):
@@ -714,7 +818,7 @@ class ParameterOptimizer:
         filename = f'param_search_max_holding_count_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def _plot_reallocate_funds_results(self, results):
@@ -783,7 +887,7 @@ class ParameterOptimizer:
         filename = f'param_search_reallocate_funds_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def _plot_offset_list_results(self, results):
@@ -856,15 +960,44 @@ class ParameterOptimizer:
         filename = f'param_search_offset_list_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
+    def _extract_pre_filter_param(self, config):
+        """安全提取前置过滤因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
+        factors = config.get('factor_config', {}).get('pre_filter_factors', [])
+        if factors and len(factors[0]) >= 2:
+            return factors[0][1]
+        return None
+
+    def _extract_screening_param(self, config):
+        """安全提取筛选因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
+        factors = config.get('factor_config', {}).get('screening_factors', [])
+        if factors and len(factors[0]) >= 3:
+            return factors[0][2]
+        return None
+
+    def _extract_screening_weight(self, config):
+        """安全提取筛选因子权重"""
+        factors = config.get('factor_config', {}).get('screening_factors', [])
+        if factors and len(factors[0]) >= 4:
+            return factors[0][3]
+        return None
+
+    def _extract_post_filter_param(self, config):
+        """安全提取后置过滤因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
+        factors = config.get('factor_config', {}).get('post_filter_factors', [])
+        if factors and len(factors[0]) >= 2:
+            return factors[0][1]
+        return None
+
     def _plot_pre_filter_results(self, results, factor_name):
         """绘制前置过滤因子优化结果"""
         if not results:
             return
-        
-        params = [r['config'].get('factor_config', {}).get('pre_filter_factors', [('', 0, '', True)])[0][1] for r in results]
+
+        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
+        params = [self._extract_pre_filter_param(r['config']) for r in results]
         scores = [r['score'] for r in results]
         annual_returns = [r['annual_return'] for r in results]
         max_drawdowns = [abs(r['max_drawdown']) for r in results]
@@ -915,7 +1048,7 @@ class ParameterOptimizer:
         filename = f'param_search_pre_filter_{factor_name}_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def _plot_screening_factor_results(self, results, factor_name):
@@ -923,7 +1056,8 @@ class ParameterOptimizer:
         if not results:
             return
         
-        params = [r['config'].get('factor_config', {}).get('screening_factors', [('', False, 0, 0)])[0][2] for r in results]
+        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
+        params = [self._extract_screening_param(r['config']) for r in results]
         scores = [r['score'] for r in results]
         annual_returns = [r['annual_return'] for r in results]
         max_drawdowns = [abs(r['max_drawdown']) for r in results]
@@ -974,7 +1108,7 @@ class ParameterOptimizer:
         filename = f'param_search_screening_factor_{factor_name}_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def _plot_post_filter_results(self, results, factor_name):
@@ -982,7 +1116,8 @@ class ParameterOptimizer:
         if not results:
             return
         
-        params = [r['config'].get('factor_config', {}).get('post_filter_factors', [('', 0, '', True)])[0][1] for r in results]
+        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
+        params = [self._extract_post_filter_param(r['config']) for r in results]
         scores = [r['score'] for r in results]
         annual_returns = [r['annual_return'] for r in results]
         max_drawdowns = [abs(r['max_drawdown']) for r in results]
@@ -1033,13 +1168,13 @@ class ParameterOptimizer:
         filename = f'param_search_post_filter_{factor_name}_{timestamp}.png'
         filepath = os.path.join(output_dir, filename)
         plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        print(f"\n图表已保存到: {filepath}")
+        logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
     def save_results_to_csv(self):
         """保存所有优化结果到CSV文件"""
         if not self.results:
-            print("没有结果可保存")
+            logger.warning("没有结果可保存")
             return
         
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1066,28 +1201,51 @@ class ParameterOptimizer:
         
         df = pd.DataFrame(data)
         df.to_csv(csv_filepath, index=False, encoding='utf-8-sig')
-        print(f"\n结果已保存到: {csv_filepath}")
+        logger.info(f"结果已保存到: {csv_filepath}")
         
         return csv_filepath
     
     def _get_param_type(self, config):
-        """获取参数类型"""
-        if 'holding_period' in config and 'max_holding_count' in config:
-            return 'holding_config'
-        elif 'factor_config' in config:
+        """
+        获取参数类型
+
+        修复 1.3: 原逻辑错误——所有 config_params 都含 holding_period 和 max_holding_count，
+        导致永远命中第一个分支返回 'holding_config'，因子优化结果全部被误归类。
+
+        新逻辑：优先检查 factor_config（因子优化专属字段），
+        再检查与 base_config 的差异判断持仓参数优化类型。
+        """
+        # 优先检查因子配置（因子优化专属）
+        if 'factor_config' in config:
             factor_config = config['factor_config']
-            if factor_config.get('pre_filter_factors'):
-                return f'pre_filter_{factor_config["pre_filter_factors"][0][0]}'
-            elif factor_config.get('screening_factors'):
-                return f'screening_factor_{factor_config["screening_factors"][0][0]}'
-            elif factor_config.get('post_filter_factors'):
-                return f'post_filter_{factor_config["post_filter_factors"][0][0]}'
+            # 判断因子配置是否与 base_config 不同
+            base_fc = self.base_config.factor_config
+            if factor_config.get('pre_filter_factors') != base_fc.get('pre_filter_factors', []):
+                if factor_config.get('pre_filter_factors'):
+                    return f'pre_filter_{factor_config["pre_filter_factors"][0][0]}'
+            if factor_config.get('screening_factors') != base_fc.get('screening_factors', []):
+                if factor_config.get('screening_factors'):
+                    return f'screening_{factor_config["screening_factors"][0][0]}'
+            if factor_config.get('post_filter_factors') != base_fc.get('post_filter_factors', []):
+                if factor_config.get('post_filter_factors'):
+                    return f'post_filter_{factor_config["post_filter_factors"][0][0]}'
+
+        # 持仓参数优化：通过对比 base_config 判断哪个参数被修改
+        if config.get('holding_period') != self.base_config.holding_period:
+            return 'holding_period'
+        if config.get('max_holding_count') != self.base_config.max_holding_count:
+            return 'max_holding_count'
+        if config.get('reallocate_funds') != self.base_config.reallocate_funds:
+            return 'reallocate_funds'
+        if config.get('offset') != self.base_config.offset_list[0]:
+            return 'offset'
+
         return 'unknown'
     
     def generate_report(self):
         """生成优化报告"""
         if not self.results:
-            print("没有结果可生成报告")
+            logger.warning("没有结果可生成报告")
             return
         
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1145,19 +1303,26 @@ class ParameterOptimizer:
             f.write(f"盈亏收益比: {best_result['profit_loss_ratio']:.2f}\n")
             f.write(f"综合评分: {best_result['score']:.4f}\n")
         
-        print(f"\n报告已保存到: {report_filepath}")
+        logger.info(f"报告已保存到: {report_filepath}")
         
         return report_filepath
 
 
-def main():
-    """主函数"""
-    print("="*80)
-    print("参数迭代搜索程序")
-    print("="*80)
+def main(config_module=None):
+    """
+    主函数
+
+    修复 5.5: 支持传入 config 模块，便于独立测试；默认使用模块级 config
+    """
+    if config_module is None:
+        config_module = config
+
+    logger.info("="*80)
+    logger.info("参数迭代搜索程序")
+    logger.info("="*80)
 
     # 创建优化器
-    optimizer = ParameterOptimizer(config)
+    optimizer = ParameterOptimizer(config_module)
 
     # 1. 优化持仓周期
     if OPT_HOLDING_PERIOD:
@@ -1202,15 +1367,15 @@ def main():
         )
     
     # 保存结果
-    print("\n" + "="*80)
-    print("保存优化结果")
-    print("="*80)
+    logger.info("" + "="*80)
+    logger.info("保存优化结果")
+    logger.info("="*80)
     optimizer.save_results_to_csv()
     optimizer.generate_report()
     
-    print("\n" + "="*80)
-    print("参数优化完成")
-    print("="*80)
+    logger.info("" + "="*80)
+    logger.info("参数优化完成")
+    logger.info("="*80)
 
 
 if __name__ == '__main__':

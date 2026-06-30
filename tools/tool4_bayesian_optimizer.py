@@ -54,6 +54,12 @@ if not logger.handlers:
     logger.addHandler(_handler)
 logger.setLevel(logging.INFO)
 
+
+class _RestartStudy(Exception):
+    """内部信号异常：用户选择删除旧库重新开始"""
+    pass
+
+
 # ====================================================================================================
 # 优化参数配置
 # ====================================================================================================
@@ -62,7 +68,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 5  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 500  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
@@ -114,8 +120,13 @@ SEARCH_SPACE = {
 # 筛选因子默认配置
 DEFAULT_SF_ENABLE = False  # 默认启用筛选因子
 DEFAULT_SF_ASCENDING_CHOICES = [False, True]  # 默认排序方向选项：False=降序(值越大越好)，True=升序(值越小越好)
-DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.2)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
-MAX_SF_COMBINATION_COUNT = 2  # 筛选因子最多选几个因子组合
+DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1，最大值1.0，步长0.1
+# 筛选因子组合数量范围：(最小, 最大)
+# (1, 1) = 只尝试单因子组合
+# (1, 2) = 尝试单因子和双因子组合
+# (1, 3) = 尝试单因子、双因子和三因子组合
+# 注意：组合数随因子数量指数增长，3因子组合在90个因子时有 C(90,3)=117480 种
+SF_COMBINATION_COUNT_RANGE = (2, 2)
 
 _SF_COMBINATIONS = None  # 缓存筛选因子组合，避免重复计算
 
@@ -144,203 +155,226 @@ def _get_sf_factor_infos():
 
 
 def _build_sf_combinations():
+    """
+    构建筛选因子组合列表
+
+    根据 SF_COMBINATION_COUNT_RANGE 生成从 min_count 到 max_count 的所有因子组合。
+    例如 SF_COMBINATION_COUNT_RANGE = (1, 3) 会生成：
+      - 所有单因子组合
+      - 所有双因子组合
+      - 所有三因子组合
+
+    组合总数上限为 120，超过时截断并打印警告。
+    """
     global _SF_COMBINATIONS
     if _SF_COMBINATIONS is not None:
         return _SF_COMBINATIONS
 
+    from itertools import combinations as itertools_combinations
+
     infos = _get_sf_factor_infos()
+    min_count, max_count = SF_COMBINATION_COUNT_RANGE
     combos = []
 
-    for info in infos:
-        combos.append((info,))
+    for k in range(min_count, max_count + 1):
+        if k == 1:
+            # 单因子：直接枚举
+            for info in infos:
+                combos.append((info,))
+        else:
+            # 多因子：使用 itertools.combinations
+            for combo in itertools_combinations(infos, k):
+                combos.append(combo)
 
-    n = len(infos)
-    for i in range(n):
-        for j in range(i + 1, n):
-            combos.append((infos[i], infos[j]))
-            if len(combos) >= 120:
-                _SF_COMBINATIONS = combos
-                return combos
+        if len(combos) >= 120:
+            logger.warning(
+                f"筛选因子组合数已达 {len(combos)} 上限，"
+                f"截断至 120（当前 k={k}）"
+            )
+            combos = combos[:120]
+            break
+
+    logger.info(
+        f"筛选因子组合: {len(infos)} 个启用因子, "
+        f"组合数量范围 {SF_COMBINATION_COUNT_RANGE}, "
+        f"共 {len(combos)} 种组合"
+    )
 
     _SF_COMBINATIONS = combos
     return combos
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    # 'ER': (5, 50, 5),
-    # 'PctChange': (5, 60, 5),
-    # 'PctChangeMax': (5, 60, 5),
-    # 'MaSlope': (10, 60, 5),
-    # 'MACDDif': (5, 40, 5),
-    # 'AO': (5, 30, 5),
-    # 'Rsi': (5, 30, 5),
-    # 'Cmo': (10, 30, 5),
-    # 'Ichimoku': (20, 60, 5),
-    # 'TMV': (10, 40, 5),
-    # 'Trend_score': (10, 60, 5),
-    # 'Trend_score2': (10, 60, 5),
-    # 'Ema7Slope': (5, 30, 5),
-    # '9_SharpeMomentum': (5, 30, 5),
-    # 'GainLossRatio': (5, 30, 5),
-    # 'Alpha101': (10, 40, 5),
-    # 'BOP': (10, 30, 5),
-    # 'MarketVolumeGrowth': (5, 30, 5),
-    # 'SVWapBias': (10, 40, 5),
-    # 'VWapBias_Optimized': (10, 40, 5),
-    # 'roc': (5, 30, 5),
-    # '多头止盈': (5, 30, 5),
+    'ER': (5, 50, 5),
+    'PctChange': (5, 60, 5),
+    'PctChangeMax': (5, 60, 5),
+    'MaSlope': (10, 60, 5),
+    'MACDDif': (5, 40, 5),
+    'AO': (5, 30, 5),
+    'Rsi': (5, 30, 5),
+    'Cmo': (10, 30, 5),
+    'Ichimoku': (20, 60, 5),
+    'TMV': (10, 40, 5),
+    'Trend_score': (10, 60, 5),
+    'Trend_score2': (10, 60, 5),
+    'Ema7Slope': (5, 30, 5),
+    '9_SharpeMomentum': (5, 30, 5),
+    'GainLossRatio': (5, 30, 5),
+    'Alpha101': (10, 40, 5),
+    'BOP': (10, 30, 5),
+    'MarketVolumeGrowth': (5, 30, 5),
+    'SVWapBias': (10, 40, 5),
+    'VWapBias_Optimized': (10, 40, 5),
+    'roc': (5, 30, 5),
+    '多头止盈': (5, 30, 5),
 
-    # # === 超买超卖类 ===
-    # 'KdjJ': (5, 30, 5),
-    # 'Cci': (10, 40, 5),
-    # 'Cci_EMA': (10, 40, 5),
-    # 'CciBiasDiff': (10, 40, 5),
-    # 'CciBiasRatio': (10, 40, 5),
-    # 'Cci_v3': (5, 50, 5),
-    # 'Cci_v4': (5, 50, 5),
-    # 'Cci_v5': (5, 50, 5),
-    # 'Z-CCI_EMA': (10, 40, 5),
-    # 'BearishComposite': (10, 40, 5),
-    # 'BearishCompositeSingle': (10, 40, 5),
-    # 'Dmom': (10, 40, 5),
-    # 'Hdd': (10, 40, 5),
-    # 'Kdj': (5, 30, 5),
+    # === 超买超卖类 ===
+    'KdjJ': (5, 30, 5),
+    'Cci': (10, 40, 5),
+    'Cci_EMA': (10, 40, 5),
+    'CciBiasDiff': (10, 40, 5),
+    'CciBiasRatio': (10, 40, 5),
+    'Z-CCI_EMA': (10, 40, 5),
+    'BearishComposite': (10, 40, 5),
+    'BearishCompositeSingle': (10, 40, 5),
+    'Dmom': (10, 40, 5),
+    'Hdd': (10, 40, 5),
+    'Kdj': (5, 30, 5),
 
-    # # === 趋势强度/波动类 ===
-    # 'ADX': (10, 40, 5),
-    # 'AdxPlus': (10, 40, 5),
-    # 'AdxVolWaves': (10, 40, 5),
-    # 'ATR': (10, 40, 5),
-    # 'AtrCloseRatio': (10, 40, 5),
-    # 'NATR_Pct': (10, 40, 5),
-    # 'Boll': (10, 40, 5),
-    # 'Bolling_v1': (10, 40, 5),
-    # 'BOLL_Width': (10, 40, 5),
-    # 'Bias': (10, 40, 5),
-    # 'BiasSma': (10, 40, 5),
+    # === 趋势强度/波动类 ===
+    'ADX': (10, 40, 5),
+    'AdxPlus': (10, 40, 5),
+    'AdxVolWaves': (10, 40, 5),
+    'ATR': (10, 40, 5),
+    'AtrCloseRatio': (10, 40, 5),
+    'NATR_Pct': (10, 40, 5),
+    'Boll': (10, 40, 5),
+    'Bolling_v1': (10, 40, 5),
+    'BOLL_Width': (10, 40, 5),
+    'Bias': (10, 40, 5),
+    'BiasSma': (10, 40, 5),
 
-    # # === 成交量/流动性类 ===
-    # # 'Alpha006': (10, 40, 5),
-    # 'Amv': (10, 40, 5),
-    # 'QuoteVolumeMeanQ': (10, 40, 5),
-    # 'VolumeUP': (10, 40, 5),
-    # 'Volume_RS': (10, 40, 5),
-    # 'UpRatio': (10, 40, 5),
-    # 'UpTimeRatio': (10, 40, 5),
-    # 'UpVolRatio': (10, 40, 5),
-    # 'TurnoverRate': (10, 40, 5),
-    # 'BreakoutPct': (10, 40, 5),
+    # === 成交量/流动性类 ===
+    'Amv': (10, 40, 5),
+    'QuoteVolumeMeanQ': (10, 40, 5),
+    'VolumeUP': (10, 40, 5),
+    'Volume_RS': (10, 40, 5),
+    'UpRatio': (10, 40, 5),
+    'UpTimeRatio': (10, 40, 5),
+    'UpVolRatio': (10, 40, 5),
+    'TurnoverRate': (10, 40, 5),
+    'BreakoutPct': (10, 40, 5),
 
-    # # === 辅助/复合类 ===
-    # 'MAAMT': (10, 60, 5),
-    # 'MA_Alignment': (10, 60, 5),
-    # 'NatGator': (10, 40, 5),
-    # 'PctMax': (10, 40, 5),
-    # 'PSY': (10, 40, 5),
-    # 'Rejection_Max': (5, 30, 5),
-    # 'VAB_Peak': (5, 30, 5),
-    # 'MaxDrawdown': (10, 40, 5),
-    # 'Drawdown': (10, 40, 5),
-    # 'ResidualVolatility': (10, 40, 5),
+    # === 辅助/复合类 ===
+    'MAAMT': (10, 60, 5),
+    'MA_Alignment': (10, 60, 5),
+    'NatGator': (10, 40, 5),
+    'PctMax': (10, 40, 5),
+    'PSY': (10, 40, 5),
+    'Rejection_Max': (5, 30, 5),
+    'VAB_Peak': (5, 30, 5),
+    'MaxDrawdown': (10, 40, 5),
+    'Drawdown': (10, 40, 5),
+    'ResidualVolatility': (10, 40, 5),
 
     # === Alpha101 系列 (Alphalens 因子) ===
     'Alpha_001': (10, 61, 10),
     'Alpha_002': (10, 61, 10),
-    # 'Alpha_003': (10, 61, 10),
-    # 'Alpha_004': (10, 61, 10),
-    # 'Alpha_005': (10, 61, 10),
-    # 'Alpha_006': (10, 61, 10),
-    # 'Alpha_007': (10, 61, 10),
-    # 'Alpha_008': (10, 61, 10),
-    # 'Alpha_009': (10, 61, 10),
-    # 'Alpha_010': (10, 61, 10),
-    # 'Alpha_011': (10, 61, 10),
-    # 'Alpha_012': (10, 61, 10),
-    # 'Alpha_013': (10, 61, 10),
-    # 'Alpha_014': (10, 61, 10),
-    # 'Alpha_015': (10, 61, 10),
-    # 'Alpha_016': (10, 61, 10),
-    # 'Alpha_017': (10, 61, 10),
-    # 'Alpha_018': (10, 61, 10),
-    # 'Alpha_019': (10, 61, 10),
-    # 'Alpha_020': (10, 61, 10),
-    # 'Alpha_021': (10, 61, 10),
-    # 'Alpha_023': (10, 61, 10),
-    # 'Alpha_024': (10, 61, 10),
-    # 'Alpha_025': (10, 61, 10),
-    # 'Alpha_026': (10, 61, 10),
-    # 'Alpha_027': (10, 61, 10),
-    # 'Alpha_028': (10, 61, 10),
-    # 'Alpha_029': (10, 61, 10),
-    # 'Alpha_030': (10, 61, 10),
-    # 'Alpha_031': (10, 61, 10),
-    # 'Alpha_032': (10, 61, 10),
-    # 'Alpha_033': (10, 61, 10),
-    # 'Alpha_034': (10, 61, 10),
-    # 'Alpha_035': (10, 61, 10),
-    # 'Alpha_036': (10, 61, 10),
-    # 'Alpha_037': (10, 61, 10),
-    # 'Alpha_038': (10, 61, 10),
-    # 'Alpha_039': (10, 61, 10),
-    # 'Alpha_040': (10, 61, 10),
-    # 'Alpha_041': (10, 61, 10),
-    # 'Alpha_043': (10, 61, 10),
-    # 'Alpha_044': (10, 61, 10),
-    # 'Alpha_045': (10, 61, 10),
-    # 'Alpha_046': (10, 61, 10),
-    # 'Alpha_047': (10, 61, 10),
-    # 'Alpha_048': (10, 61, 10),
-    # 'Alpha_049': (10, 61, 10),
-    # 'Alpha_050': (10, 61, 10),
-    # 'Alpha_051': (10, 61, 10),
-    # 'Alpha_052': (10, 61, 10),
-    # 'Alpha_053': (10, 61, 10),
-    # 'Alpha_054': (10, 61, 10),
-    # 'Alpha_055': (10, 61, 10),
-    # 'Alpha_056': (10, 61, 10),
-    # 'Alpha_057': (10, 61, 10),
-    # 'Alpha_058': (10, 61, 10),
-    # 'Alpha_059': (10, 61, 10),
-    # 'Alpha_060': (10, 61, 10),
-    # 'Alpha_061': (10, 61, 10),
-    # 'Alpha_062': (10, 61, 10),
-    # 'Alpha_063': (10, 61, 10),
-    # 'Alpha_064': (10, 61, 10),
-    # 'Alpha_065': (10, 61, 10),
-    # 'Alpha_066': (10, 61, 10),
-    # 'Alpha_067': (10, 61, 10),
-    # 'Alpha_068': (10, 61, 10),
-    # 'Alpha_069': (10, 61, 10),
-    # 'Alpha_070': (10, 61, 10),
-    # 'Alpha_071': (10, 61, 10),
-    # 'Alpha_072': (10, 61, 10),
-    # 'Alpha_073': (10, 61, 10),
-    # 'Alpha_074': (10, 61, 10),
-    # 'Alpha_075': (10, 61, 10),
-    # 'Alpha_076': (10, 61, 10),
-    # 'Alpha_077': (10, 61, 10),
-    # 'Alpha_078': (10, 61, 10),
-    # 'Alpha_079': (10, 61, 10),
-    # 'Alpha_080': (10, 61, 10),
-    # 'Alpha_081': (10, 61, 10),
-    # 'Alpha_082': (10, 61, 10),
-    # 'Alpha_084': (10, 61, 10),
-    # 'Alpha_085': (10, 61, 10),
-    # 'Alpha_086': (10, 61, 10),
-    # 'Alpha_087': (10, 61, 10),
-    # 'Alpha_088': (10, 61, 10),
-    # 'Alpha_089': (10, 61, 10),
-    # 'Alpha_090': (10, 61, 10),
-    # 'Alpha_091': (10, 61, 10),
-    # 'Alpha_092': (10, 61, 10),
-    # 'Alpha_093': (10, 61, 10),
-    # 'Alpha_094': (10, 61, 10),
-    # 'Alpha_095': (10, 61, 10),
-    # 'Alpha_096': (10, 61, 10),
-    # 'Alpha_097': (10, 61, 10),
-    # 'Alpha_098': (10, 61, 10),
-    # 'Alpha_099': (10, 61, 10),
-    # 'Alpha_100': (10, 61, 10),
+    'Alpha_003': (10, 61, 10),
+    'Alpha_004': (10, 61, 10),
+    'Alpha_005': (10, 61, 10),
+    'Alpha_006': (10, 61, 10),
+    'Alpha_007': (10, 61, 10),
+    'Alpha_008': (10, 61, 10),
+    'Alpha_009': (10, 61, 10),
+    'Alpha_010': (10, 61, 10),
+    'Alpha_011': (10, 61, 10),
+    'Alpha_012': (10, 61, 10),
+    'Alpha_013': (10, 61, 10),
+    'Alpha_014': (10, 61, 10),
+    'Alpha_015': (10, 61, 10),
+    'Alpha_016': (10, 61, 10),
+    'Alpha_017': (10, 61, 10),
+    'Alpha_018': (10, 61, 10),
+    'Alpha_019': (10, 61, 10),
+    'Alpha_020': (10, 61, 10),
+    'Alpha_021': (10, 61, 10),
+    'Alpha_023': (10, 61, 10),
+    'Alpha_024': (10, 61, 10),
+    'Alpha_025': (10, 61, 10),
+    'Alpha_026': (10, 61, 10),
+    'Alpha_027': (10, 61, 10),
+    'Alpha_028': (10, 61, 10),
+    'Alpha_029': (10, 61, 10),
+    'Alpha_030': (10, 61, 10),
+    'Alpha_031': (10, 61, 10),
+    'Alpha_032': (10, 61, 10),
+    'Alpha_033': (10, 61, 10),
+    'Alpha_034': (10, 61, 10),
+    'Alpha_035': (10, 61, 10),
+    'Alpha_036': (10, 61, 10),
+    'Alpha_037': (10, 61, 10),
+    'Alpha_038': (10, 61, 10),
+    'Alpha_039': (10, 61, 10),
+    'Alpha_040': (10, 61, 10),
+    'Alpha_041': (10, 61, 10),
+    'Alpha_043': (10, 61, 10),
+    'Alpha_044': (10, 61, 10),
+    'Alpha_045': (10, 61, 10),
+    'Alpha_046': (10, 61, 10),
+    'Alpha_047': (10, 61, 10),
+    'Alpha_048': (10, 61, 10),
+    'Alpha_049': (10, 61, 10),
+    'Alpha_050': (10, 61, 10),
+    'Alpha_051': (10, 61, 10),
+    'Alpha_052': (10, 61, 10),
+    'Alpha_053': (10, 61, 10),
+    'Alpha_054': (10, 61, 10),
+    'Alpha_055': (10, 61, 10),
+    'Alpha_056': (10, 61, 10),
+    'Alpha_057': (10, 61, 10),
+    'Alpha_058': (10, 61, 10),
+    'Alpha_059': (10, 61, 10),
+    'Alpha_060': (10, 61, 10),
+    'Alpha_061': (10, 61, 10),
+    'Alpha_062': (10, 61, 10),
+    'Alpha_063': (10, 61, 10),
+    'Alpha_064': (10, 61, 10),
+    'Alpha_065': (10, 61, 10),
+    'Alpha_066': (10, 61, 10),
+    'Alpha_067': (10, 61, 10),
+    'Alpha_068': (10, 61, 10),
+    'Alpha_069': (10, 61, 10),
+    'Alpha_070': (10, 61, 10),
+    'Alpha_071': (10, 61, 10),
+    'Alpha_072': (10, 61, 10),
+    'Alpha_073': (10, 61, 10),
+    'Alpha_074': (10, 61, 10),
+    'Alpha_075': (10, 61, 10),
+    'Alpha_076': (10, 61, 10),
+    'Alpha_077': (10, 61, 10),
+    'Alpha_078': (10, 61, 10),
+    'Alpha_079': (10, 61, 10),
+    'Alpha_080': (10, 61, 10),
+    'Alpha_081': (10, 61, 10),
+    'Alpha_082': (10, 61, 10),
+    'Alpha_084': (10, 61, 10),
+    'Alpha_085': (10, 61, 10),
+    'Alpha_086': (10, 61, 10),
+    'Alpha_087': (10, 61, 10),
+    'Alpha_088': (10, 61, 10),
+    'Alpha_089': (10, 61, 10),
+    'Alpha_090': (10, 61, 10),
+    'Alpha_091': (10, 61, 10),
+    'Alpha_092': (10, 61, 10),
+    'Alpha_093': (10, 61, 10),
+    'Alpha_094': (10, 61, 10),
+    'Alpha_095': (10, 61, 10),
+    'Alpha_096': (10, 61, 10),
+    'Alpha_097': (10, 61, 10),
+    'Alpha_098': (10, 61, 10),
+    'Alpha_099': (10, 61, 10),
+    'Alpha_100': (10, 61, 10),
 }
 
 # ====================================================================================================
@@ -608,37 +642,10 @@ class BayesianOptimizer:
             for param in param_list:
                 required_cols.add(f'{factor_name}_{param}')
 
-        # 检查缓存是否包含全部所需列，缺失则删除重建
-        need_rebuild = False
+        # 每次运行都强制重建缓存，避免源数据或 config 变更后缓存与实际不一致
         if os.path.exists(temp_hdf_path):
-            try:
-                # 检查源文件时效性：若源文件比缓存新，则缓存过期
-                source_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-                if os.path.exists(source_hdf_path):
-                    source_mtime = os.path.getmtime(source_hdf_path)
-                    cache_mtime = os.path.getmtime(temp_hdf_path)
-                    if source_mtime > cache_mtime:
-                        logger.info("  源数据已更新，缓存过期，删除旧缓存")
-                        need_rebuild = True
-
-                if not need_rebuild:
-                    with pd.HDFStore(temp_hdf_path, mode='r') as store:
-                        sample_keys = list(store.keys())[:1]
-                        if sample_keys:
-                            sample_df = store.get(sample_keys[0])
-                            existing_cols = set(sample_df.columns)
-                            missing = required_cols - existing_cols
-                            if missing:
-                                logger.info(f"  缓存缺少 {len(missing)} 列（如 {list(missing)[:3]}...），删除旧缓存")
-                                need_rebuild = True
-                            else:
-                                logger.info(f"  缓存有效（已包含 {len(required_cols)} 列），跳过预计算")
-                                return
-            except Exception:
-                need_rebuild = True
-
-            if need_rebuild and os.path.exists(temp_hdf_path):
-                os.remove(temp_hdf_path)
+            logger.info("  删除旧贝叶斯缓存，强制重建")
+            os.remove(temp_hdf_path)
 
         factors_to_calc = []
 
@@ -825,8 +832,12 @@ class BayesianOptimizer:
         for param_name, space in SEARCH_SPACE.items():
             if space.get('enable', False):
                 if space['type'] == 'int':
+                    # offset 上限不超过 holding_period
+                    high = space['high']
+                    if param_name == 'offset' and 'holding_period' in params:
+                        high = min(high, params['holding_period'])
                     params[param_name] = trial.suggest_int(
-                        param_name, space['low'], space['high'], step=space.get('step', 1)
+                        param_name, space['low'], high, step=space.get('step', 1)
                     )
                 elif space['type'] == 'float':
                     params[param_name] = trial.suggest_float(
@@ -903,6 +914,89 @@ class BayesianOptimizer:
 
         return params
 
+    def _prompt_resume(self, db_path, completed, remaining, extra_options=None):
+        """
+        检测到断点续传数据时，询问用户是否使用
+
+        Parameters:
+            db_path (str): SQLite 数据库路径
+            completed (int): 已完成 trial 数
+            remaining (int): 剩余 trial 数（<=0 表示已全部完成）
+            extra_options (list): 额外选项，如 [('restart', '删除历史，从头重新优化')]
+
+        Returns:
+            str: 'resume' / 'restart' / 'abort'
+        """
+        print("\n" + "=" * 80)
+        print(f"检测到断点续传数据: {db_path}")
+        print(f"  已完成: {completed} trials")
+        if remaining > 0:
+            print(f"  剩余:   {remaining} trials")
+        else:
+            print(f"  状态:   已全部完成")
+        print("=" * 80)
+
+        options = [
+            ('resume', '继续优化（保留历史数据）'),
+        ]
+        if extra_options:
+            options.extend(extra_options)
+        options.append(('abort', '取消运行'))
+
+        print("\n请选择操作:")
+        for i, (_, desc) in enumerate(options, 1):
+            print(f"  [{i}] {desc}")
+
+        while True:
+            try:
+                choice = input(f"\n请输入选项 (1-{len(options)}): ").strip()
+                idx = int(choice) - 1
+                if 0 <= idx < len(options):
+                    key, _ = options[idx]
+                    return key
+                print(f"无效选项，请输入 1-{len(options)}")
+            except (ValueError, EOFError, KeyboardInterrupt):
+                print("\n操作已取消")
+                return 'abort'
+
+    def _restore_trial_results(self, study):
+        """
+        从 SQLite study 恢复历史 trial 结果到 self.trial_results
+
+        断点续传时调用，确保 save_results 能保存完整的历史+新增结果，
+        而非仅保存重启后的部分。
+        """
+        restored = 0
+        existing_numbers = {r.get('trial_number') for r in self.trial_results}
+
+        for trial in study.trials:
+            if trial.state != optuna.trial.TrialState.COMPLETE:
+                continue
+            if trial.number in existing_numbers:
+                continue
+
+            backtest_result = trial.user_attrs.get('backtest_result', None)
+            if backtest_result is None:
+                # 旧版 trial（user_attrs 中的数据在本次修复前保存）无法恢复回测指标
+                continue
+
+            result = {
+                'trial_number': trial.number,
+                'cumulative_net_value': backtest_result['cumulative_net_value'],
+                'annual_return': backtest_result['annual_return'],
+                'max_drawdown': backtest_result['max_drawdown'],
+                'sharpe_ratio': backtest_result['sharpe_ratio'],
+                'win_rate': backtest_result['win_rate'],
+                'profit_loss_ratio': backtest_result['profit_loss_ratio'],
+                'score': backtest_result['score'],
+                'params': backtest_result.get('params', {}),
+            }
+            self.trial_results.append(result)
+            restored += 1
+
+        logger.info(f"从 SQLite 恢复了 {restored} 条历史 trial 结果（总计 {len(self.trial_results)} 条）")
+        return restored
+
     def _objective(self, trial):
         params = self._suggest_params(trial)
 
@@ -915,6 +1009,19 @@ class BayesianOptimizer:
 
             result['trial_number'] = trial.number
             self.trial_results.append(result)
+
+            # 将回测指标存入 trial.user_attrs，断点续传时可从 SQLite 恢复
+            trial.set_user_attr('backtest_result', {
+                'cumulative_net_value': result['cumulative_net_value'],
+                'annual_return': result['annual_return'],
+                'max_drawdown': result['max_drawdown'],
+                'sharpe_ratio': result['sharpe_ratio'],
+                'win_rate': result['win_rate'],
+                'profit_loss_ratio': result['profit_loss_ratio'],
+                'score': result['score'],
+                'params': result.get('params', {}),
+            })
+
             target_value = result.get(OPTIMIZATION_TARGET, 0)
 
         # Trial 摘要在 redirect_stdout 块外打印，用户可见
@@ -962,11 +1069,68 @@ class BayesianOptimizer:
         self._precalculate_factors()
 
         sampler = TPESampler(seed=42)
-        study = optuna.create_study(
-            direction=OPTIMIZATION_DIRECTION,
-            sampler=sampler,
-            study_name='fund_rotation_bayesian',
-        )
+
+        # SQLite 持久化存储，支持断点续传
+        db_path = os.path.join(OUTPUT_DIR, 'bayesian_study.db')
+        storage = f'sqlite:///{db_path}'
+
+        # 尝试加载已有 study（断点续传）
+        try:
+            study = optuna.load_study(
+                study_name='fund_rotation_bayesian',
+                storage=storage,
+            )
+            completed = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
+            remaining = n_trials - completed
+
+            if remaining <= 0:
+                logger.info(f"Study 已完成 {completed} trials（>= 目标 {n_trials}）")
+                # 已完成，询问是否重新开始
+                choice = self._prompt_resume(
+                    db_path, completed, remaining,
+                    extra_options=[('restart', '删除历史，从头重新优化')]
+                )
+                if choice == 'resume':
+                    self._restore_trial_results(study)
+                    self.study = study
+                    return study
+                elif choice == 'restart':
+                    os.remove(db_path)
+                    logger.info(f"已删除旧库: {db_path}")
+                    raise _RestartStudy()
+                else:  # abort
+                    logger.info("用户取消运行")
+                    self.study = study
+                    return study
+            else:
+                # 还有未完成 trials，询问是否续传
+                choice = self._prompt_resume(db_path, completed, remaining)
+                if choice == 'resume':
+                    logger.info(f"[断点续传] 已完成 {completed} trials，还需 {remaining} trials")
+                    restored = self._restore_trial_results(study)
+                    if restored == 0 and completed > 0:
+                        logger.warning(
+                            f"旧版 SQLite 库中有 {completed} 个 trials 但无法恢复回测指标，"
+                            f"建议删除 {db_path} 后重新运行"
+                        )
+                    n_trials = remaining
+                elif choice == 'restart':
+                    os.remove(db_path)
+                    logger.info(f"已删除旧库，从头开始: {db_path}")
+                    raise _RestartStudy()
+                else:  # abort
+                    logger.info("用户取消运行")
+                    self.study = study
+                    return study
+        except _RestartStudy:
+            study = optuna.create_study(
+                direction=OPTIMIZATION_DIRECTION,
+                sampler=sampler,
+                study_name='fund_rotation_bayesian',
+                storage=storage,
+                load_if_exists=True,
+            )
+            logger.info(f"[新 Study] SQLite 存储: {db_path}")
 
         study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS, show_progress_bar=True)
 

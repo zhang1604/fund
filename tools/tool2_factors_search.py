@@ -9,14 +9,17 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 import sys
+import logging
+import importlib
+import shutil
 from datetime import datetime
 from tqdm import tqdm
 import warnings
 import copy
-import contextlib
 from pathlib import Path
 from itertools import product
-warnings.filterwarnings('ignore')
+warnings.filterwarnings('ignore', category=FutureWarning)
+warnings.filterwarnings('ignore', category=DeprecationWarning)
 
 # 添加项目根目录到Python路径
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -24,22 +27,102 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 from program.step1_prepare_data import prepare_data
 from program.step2_calculate_factors import load_from_hdf, calc_factors
-from program.step3_select_fund import select_funds
 from program.step4_simulate_performance import evaluate_strategy_detailed
+from program.utils.capital_growth import calculate_capital_growth
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Arial Unicode MS', 'DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
+# 配置日志
+logger = logging.getLogger('tool2_factors_search')
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S'))
+    logger.addHandler(_handler)
+
+
+# ---------------------------------------------------------------------------
+# 增量因子计算辅助函数（避免每次迭代重算全量因子 + 读写磁盘）
+# ---------------------------------------------------------------------------
+
+def _import_factor_module(factor_name):
+    """
+    导入因子模块，兼容 factors/ 和 factors/Alpha_factors/ 两种路径
+
+    Parameters:
+    factor_name (str): 因子模块名称
+
+    Returns:
+    module or None: 因子模块，导入失败返回 None
+    """
+    for module_path in [f'factors.{factor_name}', f'factors.Alpha_factors.{factor_name}']:
+        try:
+            return importlib.import_module(module_path)
+        except Exception:
+            continue
+    return None
+
+
+def _compute_factor_incremental(fund_data, factor_name, factor_param):
+    """
+    增量计算单个因子列并添加到 fund_data 中（纯内存操作，无磁盘 I/O）
+
+    Parameters:
+    fund_data (dict): 基金数据字典（会被原地修改）
+    factor_name (str): 因子名称
+    factor_param: 因子参数
+
+    Returns:
+    str: 新增的因子列名（用于后续清理）
+    """
+    factor_col_name = f'{factor_name}_{factor_param}'
+
+    factor_module = _import_factor_module(factor_name)
+    if factor_module is None:
+        raise ImportError(
+            f"无法导入因子 {factor_name}，"
+            f"已尝试: factors/{factor_name}.py 和 factors/Alpha_factors/{factor_name}.py"
+        )
+
+    signal_func = getattr(factor_module, 'signal')
+
+    for symbol, df in fund_data.items():
+        # 若该列已存在（原始 config 已包含同名同参因子），跳过
+        if factor_col_name in df.columns:
+            continue
+        try:
+            fund_data[symbol] = signal_func(df, factor_param, factor_col_name)
+            fund_data[symbol][factor_col_name] = fund_data[symbol][factor_col_name].fillna(0)
+        except Exception as e:
+            logger.warning(f"计算因子 {factor_name} 时基金 {symbol} 出错: {e}")
+            if factor_col_name not in fund_data[symbol].columns:
+                fund_data[symbol][factor_col_name] = 0
+
+    return factor_col_name
+
+
+def _remove_factor_column(fund_data, factor_col_name):
+    """从 fund_data 中移除指定因子列（原地修改）"""
+    for symbol in fund_data:
+        if factor_col_name in fund_data[symbol].columns:
+            fund_data[symbol] = fund_data[symbol].drop(columns=[factor_col_name])
+
 
 class SimpleFactorOptimizer:
     """
     简化的因子参数优化器
+    
+    核心优化：迭代过程中使用内存数据流，避免每次迭代读写磁盘。
+    仅在 load_data 阶段执行一次 prepare_data + calc_factors（磁盘），
+    后续每轮迭代只增量计算新因子列 + 内存回测，不再触碰 HDF 文件。
     """
+
     def __init__(self, config, target_metric='sharpe_ratio', factor_type='screening', ascending=False):
         """
         初始化优化器
-        
+
         Parameters:
         config: 配置对象
         target_metric (str): 目标指标
@@ -50,154 +133,164 @@ class SimpleFactorOptimizer:
         self.target_metric = target_metric
         self.factor_type = factor_type
         self.ascending = ascending
-        
+
         # 创建输出目录
-        self.output_dir = r'data/参数搜索结果'
+        self.output_dir = str(Path(__file__).resolve().parent.parent / 'data' / '参数搜索结果')
         os.makedirs(self.output_dir, exist_ok=True)
-        
-        # 保存原始配置
+
+        # 保存原始配置（deepcopy 防止迭代间交叉污染）
         self.original_config = {
             'screening_factors': copy.deepcopy(config.factor_config.get('screening_factors', [])),
             'pre_filter_factors': copy.deepcopy(config.factor_config.get('pre_filter_factors', [])),
             'post_filter_factors': copy.deepcopy(config.factor_config.get('post_filter_factors', [])),
         }
-    
+
+        # HDF 缓存备份路径（优化结束后恢复原始缓存）
+        self._cache_file = None
+        self._cache_backup = None
+
     def load_data(self):
         """
-        加载数据（先准备数据再计算因子，确保缓存与当前config一致）
-        
+        加载数据（仅调用一次，后续迭代在内存中增量计算）
+        自动备份 HDF 缓存，优化结束后通过 restore_cache() 恢复。
+
         Returns:
         dict: 基金数据字典
         """
-        print("准备数据（确保缓存与当前config参数一致）...")
+        logger.info("准备数据（确保缓存与当前config参数一致）...")
         prepare_data(self.config)
-        
-        print("计算因子...")
+
+        logger.info("计算因子...")
         fund_data = calc_factors(self.config)
-        
-        print("数据加载完成")
+
+        # 备份 HDF 缓存文件，防止迭代过程污染
+        fund_path = self.config.data_config.get('fund_path')
+        self._cache_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+        self._cache_backup = self._cache_file + '.tool2_backup'
+        if os.path.exists(self._cache_file):
+            shutil.copy2(self._cache_file, self._cache_backup)
+            logger.info(f"已备份 HDF 缓存 → {self._cache_backup}")
+
+        logger.info(f"数据加载完成，共 {len(fund_data)} 只基金")
         return fund_data
-    
-    def evaluate_single_factor(self, fund_data, factor_name, factor_param, filter_rule=None, keep_condition=None):
+
+    def restore_cache(self):
+        """优化结束后恢复原始 HDF 缓存文件，防止迭代过程污染下游工具"""
+        if self._cache_backup and os.path.exists(self._cache_backup):
+            shutil.copy2(self._cache_backup, self._cache_file)
+            os.remove(self._cache_backup)
+            logger.info("已恢复原始 HDF 缓存文件")
+        elif self._cache_file and os.path.exists(self._cache_file):
+            # 没有备份但缓存已被污染 → 用原始 config 重新计算
+            logger.info("未找到备份，重新计算原始 HDF 缓存...")
+            calc_factors(self.config)
+            logger.info("原始 HDF 缓存已恢复")
+
+    def evaluate_single_factor(self, fund_data, factor_name, factor_param,
+                               filter_rule=None, keep_condition=None):
         """
-        评估单个因子参数（利用原策略的回测代码）
-        
+        评估单个因子参数（纯内存数据流，无磁盘 I/O）
+
+        核心流程：
+        1. 增量计算新因子列到 fund_data（内存）
+        2. 修改 config → 内存回测 → 获取评估指标
+        3. 清理增量因子列 + 恢复 config
+
         Parameters:
-        fund_data (dict): 基金数据字典
+        fund_data (dict): 基金数据字典（会被原地修改后恢复）
         factor_name (str): 因子名称
         factor_param: 因子参数
         filter_rule (str): 过滤规则（仅对 pre_filter 和 post_filter 有效）
         keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
-            
+
         Returns:
-        dict: 评估结果
+        dict: 评估结果，失败返回 None
         """
-        print(f"\n{'='*80}")
-        print(f"评估因子: {factor_name}, 参数: {factor_param}")
-        if filter_rule:
-            print(f"过滤规则: {filter_rule}")
-        if keep_condition is not None:
-            print(f"保留条件: {keep_condition}")
-        print(f"{'='*80}")
-        
-        # 保存原始配置
-        original_screening_factors = self.config.factor_config.get('screening_factors', []).copy()
-        original_pre_filter = self.config.factor_config.get('pre_filter_factors', []).copy()
-        original_post_filter = self.config.factor_config.get('post_filter_factors', []).copy()
-        
+        logger.info(f"评估因子: {factor_name}, 参数: {factor_param}")
+
+        # 使用 deepcopy 保存原始配置（修复问题 1.3: 浅拷贝可能交叉污染）
+        original_screening = copy.deepcopy(self.config.factor_config.get('screening_factors', []))
+        original_pre_filter = copy.deepcopy(self.config.factor_config.get('pre_filter_factors', []))
+        original_post_filter = copy.deepcopy(self.config.factor_config.get('post_filter_factors', []))
+
+        factor_col_name = None
+
         try:
             # 根据因子类型修改配置
             if self.factor_type == 'screening':
-                # 筛选因子：格式 (因子名称, 排序方式, 因子参数, 因子权重)
-                # 在原有筛选因子基础上追加
-                self.config.factor_config['screening_factors'] = original_screening_factors + [
+                self.config.factor_config['screening_factors'] = original_screening + [
                     (factor_name, self.ascending, factor_param, 1.0)
                 ]
-                # 保持前置过滤和后置过滤不变
-                self.config.factor_config['pre_filter_factors'] = original_pre_filter
-                self.config.factor_config['post_filter_factors'] = original_post_filter
-                
             elif self.factor_type == 'pre_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("前置过滤因子需要提供 filter_rule 和 keep_condition 参数")
                 self.config.factor_config['pre_filter_factors'] = original_pre_filter + [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
-                self.config.factor_config['screening_factors'] = original_screening_factors
-                self.config.factor_config['post_filter_factors'] = original_post_filter
-                
             elif self.factor_type == 'post_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("后置过滤因子需要提供 filter_rule 和 keep_condition 参数")
                 self.config.factor_config['post_filter_factors'] = original_post_filter + [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
-                self.config.factor_config['screening_factors'] = original_screening_factors
-                self.config.factor_config['pre_filter_factors'] = original_pre_filter
-            
-            # 重新计算因子（使用修改后的配置）
-            print(f"重新计算因子 {factor_name} (参数={factor_param})...")
-            fund_data_with_factors = calc_factors(self.config)
-            
-            # 使用原策略的选基金函数
-            print("开始选基金...")
-            selection_results = select_funds(self.config)
-            
-            # 检查是否成功获取资金曲线
-            if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
-                capital_growth = selection_results["capital_growth"]
-                holdings_df = selection_results.get("holdings", None)
-                benchmark_data1 = selection_results.get("benchmark_data1", None)
-                benchmark_data2 = selection_results.get("benchmark_data2", None)
-                
-                # 使用原策略的评估函数
-                print("评估策略表现...")
-                evaluation_results = evaluate_strategy_detailed(
-                    capital_growth, 
-                    holdings_df, 
-                    self.config, 
-                    benchmark_data1, 
-                    benchmark_data2
-                )
-                
+
+            # 增量计算因子列（纯内存，无磁盘 I/O）
+            factor_col_name = _compute_factor_incremental(fund_data, factor_name, factor_param)
+
+            # 直接调用 calculate_capital_growth，传入内存中的 fund_data
+            # 绕过 select_funds，避免冗余 HDF 读取 + 冗余输出
+            offset = getattr(self.config, 'offset_list', [0])
+            offset_val = offset[0] if isinstance(offset, list) and offset else 0
+            capital_df, _ = calculate_capital_growth(
+                self.config,
+                offset=offset_val,
+                fund_data=fund_data,
+                verbose=False,
+            )
+
+            if not capital_df.empty and 'capital' in capital_df.columns:
+                # 评估策略表现（skip_chart=True 避免每次迭代生成 Plotly HTML）
+                evaluation_results = evaluate_strategy_detailed(capital_df, skip_chart=True)
                 eval_result = evaluation_results['evaluation']
-                
+
                 result = {
                     'factor_name': factor_name,
                     'factor_param': factor_param,
                     'keep_condition': keep_condition,
                     'score': eval_result.get(self.target_metric, 0),
-                    'metrics': eval_result
+                    'metrics': eval_result,
                 }
-                
-                print(f"\n评估完成: {factor_name} (参数={factor_param})")
-                print(f"  {self.target_metric}: {eval_result.get(self.target_metric, 0):.4f}")
-                print(f"  年化收益率: {eval_result.get('annual_return', 0):.2f}%")
-                print(f"  最大回撤: {eval_result.get('max_drawdown', 0):.2f}%")
-                print(f"  夏普比率: {eval_result.get('sharpe_ratio', 0):.4f}")
-                print(f"  胜率: {eval_result.get('win_rate', 0):.2f}%")
-                
+
+                logger.info(
+                    f"  {self.target_metric}: {eval_result.get(self.target_metric, 0):.4f} | "
+                    f"年化: {eval_result.get('annual_return', 0):.2f}% | "
+                    f"回撤: {eval_result.get('max_drawdown', 0):.2f}% | "
+                    f"夏普: {eval_result.get('sharpe_ratio', 0):.4f}"
+                )
                 return result
             else:
-                print("警告: 未能获取资金曲线数据")
+                logger.warning(f"因子 {factor_name} (参数={factor_param}) 未能获取资金曲线数据")
                 return None
-            
+
         except Exception as e:
-            print(f"评估过程中发生错误: {e}")
-            import traceback
-            traceback.print_exc()
+            logger.exception(f"评估因子 {factor_name} (参数={factor_param}) 时发生错误")
             return None
-            
+
         finally:
+            # 清理增量因子列
+            if factor_col_name:
+                _remove_factor_column(fund_data, factor_col_name)
+
             # 恢复原始配置
-            self.config.factor_config['screening_factors'] = original_screening_factors
+            self.config.factor_config['screening_factors'] = original_screening
             self.config.factor_config['pre_filter_factors'] = original_pre_filter
             self.config.factor_config['post_filter_factors'] = original_post_filter
 
-    def search_factor_params(self, factor_name, param_values, fund_data=None, filter_rule=None, keep_condition=None):
+    def search_factor_params(self, factor_name, param_values, fund_data=None,
+                             filter_rule=None, keep_condition=None):
         """
         搜索单个因子的最佳参数
-        
+
         Parameters:
         factor_name (str): 因子名称
         param_values: 参数值，支持两种格式：
@@ -206,44 +299,39 @@ class SimpleFactorOptimizer:
         fund_data (dict): 基金数据字典
         filter_rule (str): 过滤规则（仅对 pre_filter 和 post_filter 有效）
         keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
-        
+
         Returns:
         pd.DataFrame: 优化结果
         """
-        print("="*80)
-        print(f"开始搜索因子 {factor_name} 的最佳参数")
-        print("="*80)
-        print(f"因子类型: {self.factor_type}")
-        print(f"参数范围: {param_values}")
-        print(f"目标指标: {self.target_metric}")
+        logger.info(f"开始搜索因子 {factor_name} 的最佳参数")
+        logger.info(f"  因子类型: {self.factor_type} | 目标指标: {self.target_metric}")
         if filter_rule:
-            print(f"过滤规则: {filter_rule}")
+            logger.info(f"  过滤规则: {filter_rule}")
         if keep_condition is not None:
-            print(f"保留条件: {keep_condition}")
-        
+            logger.info(f"  保留条件: {keep_condition}")
+
         if isinstance(param_values, tuple):
             expanded_params = list(product(*param_values))
             if len(expanded_params) > 0 and isinstance(expanded_params[0], tuple) and len(expanded_params[0]) == 1:
                 expanded_params = [p[0] for p in expanded_params]
         else:
             expanded_params = list(param_values)
-        
-        print(f"参数组合数: {len(expanded_params)}")
-        
+
+        logger.info(f"  参数组合数: {len(expanded_params)}")
+
         results = []
-        
+
         for i, param in enumerate(expanded_params, 1):
-            print(f"\n[{i}/{len(expanded_params)}] 测试参数: {param}")
-            
-            # 评估参数
+            logger.info(f"[{i}/{len(expanded_params)}] 测试参数: {param}")
+
             eval_result = self.evaluate_single_factor(
                 fund_data=fund_data,
                 factor_name=factor_name,
                 factor_param=param,
                 filter_rule=filter_rule,
-                keep_condition=keep_condition
+                keep_condition=keep_condition,
             )
-            
+
             if eval_result is not None:
                 result = {
                     'iteration': i,
@@ -251,119 +339,127 @@ class SimpleFactorOptimizer:
                     'factor_param': eval_result['factor_param'],
                     'keep_condition': eval_result.get('keep_condition'),
                     'score': eval_result['score'],
-                    **eval_result['metrics']
+                    **eval_result['metrics'],
                 }
                 results.append(result)
-                print(f"  得分: {eval_result['score']:.4f}")
             else:
-                print("  评估失败")
-        
+                logger.warning(f"  [{i}/{len(expanded_params)}] 参数 {param} 评估失败")
+
         return pd.DataFrame(results)
 
 
 def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio', output_dir='data/参数搜索结果'):
     """
-    绘制参数与最终净值的柱状图
-    
+    绘制参数与目标指标的柱状图
+
     Parameters:
     results_df (pd.DataFrame): 优化结果
     factor_name (str): 因子名称
     target_metric (str): 目标指标
     output_dir (str): 输出目录
-    
+
     Returns:
     str: 图片保存路径
     """
     if results_df.empty:
-        print("没有结果数据，无法绘制图表")
+        logger.warning("没有结果数据，无法绘制图表")
         return None
-    
+
     # 创建输出目录
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     os.makedirs(output_dir, exist_ok=True)
-    
-    # 找到最佳结果
-    best_idx = results_df['cumulative_net_value'].idxmax()
+
+    # 修复问题 5.2: 按 target_metric 而非硬编码 cumulative_net_value 排序
+    # 兼容: 若 target_metric 列不存在，回退到 cumulative_net_value
+    sort_col = target_metric if target_metric in results_df.columns else 'cumulative_net_value'
+    if sort_col not in results_df.columns:
+        logger.warning(f"结果中无 {target_metric} 或 cumulative_net_value 列，无法绘图")
+        return None
+
+    best_idx = results_df[sort_col].idxmax()
     best_result = results_df.loc[best_idx]
-    
+
     # 绘制柱状图
     fig, ax = plt.subplots(figsize=(10, 6))
-    
+
     results_df_sorted = results_df.sort_values('factor_param')
     results_df_sorted['param_label'] = results_df_sorted['factor_param'].apply(
         lambda x: str(x) if not isinstance(x, (int, float)) else x
     )
 
-    bars = ax.bar(results_df_sorted['param_label'], results_df_sorted['cumulative_net_value'],
+    bars = ax.bar(results_df_sorted['param_label'], results_df_sorted[sort_col],
                   color='steelblue', edgecolor='black', alpha=0.7, width=0.6)
 
-    # 标记最佳净值
+    # 标记最佳值
     best_param = best_result['factor_param']
     best_bar_idx = results_df_sorted[results_df_sorted['factor_param'] == best_param].index[0]
     bars[best_bar_idx].set_color('red')
     bars[best_bar_idx].set_edgecolor('black')
 
     # 在柱子上显示数值
-    for i, (param, value) in enumerate(zip(results_df_sorted['param_label'], results_df_sorted['cumulative_net_value'])):
+    for i, (param, value) in enumerate(zip(results_df_sorted['param_label'], results_df_sorted[sort_col])):
         ax.text(i, value + 0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=8)
-    
-    # 标记平均净值
-    mean_net_value = results_df['cumulative_net_value'].mean()
-    ax.axhline(mean_net_value, color='green', linestyle='--', 
-               linewidth=2, label=f'平均净值: {mean_net_value:.2f}')
-    
+
+    # 标记平均值
+    mean_value = results_df[sort_col].mean()
+    ax.axhline(mean_value, color='green', linestyle='--',
+               linewidth=2, label=f'平均 {sort_col}: {mean_value:.2f}')
+
     # 设置标签和标题
     ax.set_xlabel('参数值 (factor_param)', fontfamily='SimHei', fontsize=12)
-    ax.set_ylabel('最终净值 (cumulative_net_value)', fontfamily='SimHei', fontsize=12)
-    ax.set_title(f'因子 {factor_name} 参数搜索结果 - 参数与最终净值关系', fontfamily='SimHei', fontsize=14)
+    ax.set_ylabel(f'{sort_col}', fontfamily='SimHei', fontsize=12)
+    ax.set_title(f'因子 {factor_name} 参数搜索结果 - {sort_col}', fontfamily='SimHei', fontsize=14)
     ax.legend(fontsize=10)
     ax.grid(True, alpha=0.3, axis='y')
-    
+
     plt.tight_layout()
-    
+
     # 保存图片
     image_path = os.path.join(output_dir, f'{factor_name}_optimization_{timestamp}.png')
     plt.savefig(image_path, dpi=300, bbox_inches='tight')
     plt.close()
-    
-    print(f"\n图表已保存到: {image_path}")
+
+    logger.info(f"图表已保存到: {image_path}")
     return image_path
 
 
 def save_results(results_df, factor_name, output_dir='data/参数搜索结果'):
     """
     保存优化结果到CSV文件
-    
+
     Parameters:
     results_df (pd.DataFrame): 优化结果
     factor_name (str): 因子名称
     output_dir (str): 输出目录
-    
+
     Returns:
     str: CSV文件路径
     """
     if results_df.empty:
-        print("没有结果数据，无法保存")
+        logger.warning("没有结果数据，无法保存")
         return None
-    
+
     # 创建输出目录
     os.makedirs(output_dir, exist_ok=True)
-    
+
     # 生成时间戳
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    
+
     # 保存CSV
     csv_path = os.path.join(output_dir, f'{factor_name}_results_{timestamp}.csv')
     results_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
-    
-    print(f"\n优化结果已保存到: {csv_path}")
+
+    logger.info(f"优化结果已保存到: {csv_path}")
     return csv_path
 
 
-def run_simple_optimization(factor_name, param_values, target_metric='sharpe_ratio', factor_type='screening', filter_rule=None, keep_condition=None, ascending=False, output_dir='data/参数搜索结果'):
+def run_simple_optimization(factor_name, param_values, target_metric='sharpe_ratio',
+                            factor_type='screening', filter_rule=None, keep_condition=None,
+                            ascending=False, output_dir='data/参数搜索结果',
+                            fund_data=None, optimizer=None):
     """
     运行简化的因子参数优化
-    
+
     Parameters:
     factor_name (str): 因子名称
     param_values (list): 参数值列表
@@ -373,55 +469,70 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
     keep_condition (bool): 保留条件（仅对 pre_filter 和 post_filter 有效）
     ascending (bool): 排序方式（True=升序，False=降序）
     output_dir (str): 输出目录
-    
+    fund_data (dict): 预加载的基金数据（传入时跳过 load_data，避免重复磁盘 I/O）
+    optimizer (SimpleFactorOptimizer): 预创建的优化器（传入时复用，避免重复创建）
+
     Returns:
     tuple: (results_df, csv_path, image_path)
     """
-    # 创建优化器
-    optimizer = SimpleFactorOptimizer(
-        config=config,
-        target_metric=target_metric,
-        factor_type=factor_type,
-        ascending=ascending
-    )
-    
-    # 加载数据（使用原策略的因子计算函数）
-    fund_data = optimizer.load_data()
-    
-    # 执行优化
-    results_df = optimizer.search_factor_params(
-        factor_name=factor_name,
-        param_values=param_values,
-        fund_data=fund_data,
-        filter_rule=filter_rule,
-        keep_condition=keep_condition
-    )
-    
-    # 打印最佳结果
-    if not results_df.empty:
-        best_idx = results_df['score'].idxmax()
-        best_result = results_df.loc[best_idx]
-        
-        print("\n" + "="*80)
-        print("最佳参数")
-        print("="*80)
-        print(f"因子名称: {best_result['factor_name']}")
-        print(f"最佳参数: {best_result['factor_param']}")
-        print(f"得分: {best_result['score']:.4f}")
-        print("\n详细指标:")
-        print(f"  夏普比率: {best_result['sharpe_ratio']:.4f}")
-        print(f"  年化收益率: {best_result['annual_return']:.2f}%")
-        print(f"  最大回撤: {best_result['max_drawdown']:.2f}%")
-        print(f"  胜率: {best_result['win_rate']:.2f}%")
-        print(f"  累积净值: {best_result['cumulative_net_value']:.2f}")
-    
-    # 保存结果
-    csv_path = save_results(results_df, factor_name, output_dir)
-    
-    # 绘制直方图
-    image_path = plot_simple_histogram(results_df, factor_name, target_metric, output_dir)
-    
-    return results_df, csv_path, image_path
+    # 创建或复用优化器
+    if optimizer is None:
+        optimizer = SimpleFactorOptimizer(
+            config=config,
+            target_metric=target_metric,
+            factor_type=factor_type,
+            ascending=ascending,
+        )
+
+    # 加载或复用数据
+    need_restore = False
+    if fund_data is None:
+        fund_data = optimizer.load_data()
+        need_restore = True
+
+    # 动态调整优化器属性（支持同一优化器在不同因子类型间切换）
+    optimizer.factor_type = factor_type
+    optimizer.ascending = ascending
+    optimizer.target_metric = target_metric
+
+    try:
+        # 执行优化
+        results_df = optimizer.search_factor_params(
+            factor_name=factor_name,
+            param_values=param_values,
+            fund_data=fund_data,
+            filter_rule=filter_rule,
+            keep_condition=keep_condition,
+        )
+
+        # 打印最佳结果
+        if not results_df.empty:
+            best_idx = results_df['score'].idxmax()
+            best_result = results_df.loc[best_idx]
+
+            logger.info("=" * 60)
+            logger.info("最佳参数")
+            logger.info(f"  因子名称: {best_result['factor_name']}")
+            logger.info(f"  最佳参数: {best_result['factor_param']}")
+            logger.info(f"  得分: {best_result['score']:.4f}")
+            logger.info(f"  夏普比率: {best_result['sharpe_ratio']:.4f}")
+            logger.info(f"  年化收益率: {best_result['annual_return']:.2f}%")
+            logger.info(f"  最大回撤: {best_result['max_drawdown']:.2f}%")
+            logger.info(f"  胜率: {best_result['win_rate']:.2f}%")
+            logger.info(f"  累积净值: {best_result['cumulative_net_value']:.2f}")
+
+        # 保存结果
+        csv_path = save_results(results_df, factor_name, output_dir)
+
+        # 绘制直方图
+        image_path = plot_simple_histogram(results_df, factor_name, target_metric, output_dir)
+
+        return results_df, csv_path, image_path
+
+    finally:
+        # 仅在本函数内部加载数据时才负责恢复缓存
+        if need_restore:
+            optimizer.restore_cache()
 
 
 if __name__ == '__main__':
@@ -431,8 +542,8 @@ if __name__ == '__main__':
     # 输出目录配置
     # ====================================================================================================
     
-    # 设置输出目录路径
-    OUTPUT_DIR = r'data\参数搜索结果\test_post_filter_False_B'
+    # 设置输出目录路径（修复问题 5.1: 使用 Path 确保跨平台兼容性）
+    OUTPUT_DIR = str(Path(__file__).resolve().parent.parent / 'data' / '参数搜索结果' / 'test_post_filter_False_B')
     
     # ====================================================================================================
     # 优化开关配置
@@ -772,7 +883,7 @@ if __name__ == '__main__':
             # 'Drawdown',                     # 回撤，需结合
             # 'ResidualVolatility',           # 残余波动，需结合
         ]
-        screening_param_values = range(20, 21, 1) ,  # 参数范围：20, 21, 22
+        screening_param_values = range(20, 21, 1)  # 参数范围：20, 21, 22
         screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
     else:
         # 关闭筛选因子优化时，从config.py读取配置
@@ -783,129 +894,114 @@ if __name__ == '__main__':
     # ====================================================================================================
     # 执行优化（根据开关选择）
     # ====================================================================================================
-    
+    # 核心优化：只加载一次数据，所有迭代复用内存中的 fund_data
+    # 优化结束后统一恢复 HDF 缓存
+
+    # 创建优化器并加载数据（仅一次磁盘 I/O）
+    optimizer = SimpleFactorOptimizer(config=config, target_metric='sharpe_ratio')
+    fund_data = optimizer.load_data()
+
     # 用于汇总所有因子结果
     all_results = []
-    
-    if ENABLE_FILTER_OPTIMIZATION:
-        # ====================================================================================================
-        # 执行过滤因子优化（区域1）
-        # ====================================================================================================
-        
-        print("\n" + "="*80)
-        print("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
-        print("="*80)
-        print("筛选因子配置：使用 config.py 中的配置")
-        print(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
-        print(f"排序方式: {[f[1] for f in config.screening_factors]}")
-        print("="*80)
-        
-        for factor_name in filter_factor_names:
-            for factor_type in filter_factor_types:
-                for keep_condition in filter_keep_conditions:
-                    for filter_rule in filter_rules:
-                        print(f"\n{'='*80}")
-                        print(f"开始优化过滤因子: {factor_name}")
-                        print(f"因子类型: {factor_type}")
-                        print(f"参数范围: {list(filter_param_values)}")
-                        print(f"过滤规则: {filter_rule}")
-                        print(f"保留条件: {keep_condition}")
-                        print(f"{'='*80}")
-                        
-                        results_df, csv_path, image_path = run_simple_optimization(
-                            factor_name=factor_name,
-                            param_values=filter_param_values,
-                            target_metric='sharpe_ratio',
-                            factor_type=factor_type,
-                            filter_rule=filter_rule,
-                            keep_condition=keep_condition,
-                            output_dir=OUTPUT_DIR
-                        )
-                        
-                        print(f"\n过滤因子 {factor_name} (factor_type={factor_type}, keep_condition={keep_condition}) 优化完成！")
-                        print(f"结果文件: {csv_path}")
-                        print(f"图表文件: {image_path}")
-                        
-                        # 收集结果用于汇总
-                        results_df_with_filter = results_df.copy()
-                        results_df_with_filter['filter_rule'] = filter_rule
-                        results_df_with_filter['keep_condition'] = keep_condition
-                        results_df_with_filter['factor_type'] = factor_type
-                        all_results.append(results_df_with_filter)
-    else:
-        # ====================================================================================================
-        # 执行筛选因子优化（区域2）
-        # ====================================================================================================
-        
-        print("\n" + "="*80)
-        print("【模式：筛选因子优化】开始执行筛选因子优化（用于排序选股）")
-        print("="*80)
-        print("过滤因子配置：使用 config.py 中的配置")
-        print(f"前置过滤因子: {[f[0] for f in config.pre_filter_factors]}")
-        print(f"后置过滤因子: {[f[0] for f in config.post_filter_factors]}")
-        print("="*80)
-        
-        for factor_name in screening_factor_names:
-            for ascending in screening_ascending:
-                print(f"\n{'='*80}")
-                print(f"开始优化筛选因子: {factor_name}")
-                print(f"参数范围: {list(screening_param_values)}")
-                print(f"排序方式: {'升序' if ascending else '降序'}")
-                print(f"{'='*80}")
-                
-                results_df, csv_path, image_path = run_simple_optimization(
-                    factor_name=factor_name,
-                    param_values=screening_param_values,
-                    target_metric='sharpe_ratio',
-                    factor_type='screening',
-                    keep_condition=None,
-                    ascending=ascending,
-                    output_dir=OUTPUT_DIR
-                )
-                
-                print(f"\n筛选因子 {factor_name} (ascending={ascending}) 优化完成！")
-                print(f"结果文件: {csv_path}")
-                print(f"图表文件: {image_path}")
-                
-                # 收集结果用于汇总
-                results_df_with_filter = results_df.copy()
-                results_df_with_filter['filter_rule'] = 'N/A'
-                results_df_with_filter['keep_condition'] = 'N/A'
-                results_df_with_filter['factor_type'] = 'screening'
-                all_results.append(results_df_with_filter)
-    
-    # ====================================================================================================
-    # 生成汇总CSV文件
-    # ====================================================================================================
-    
-    if all_results:
-        # 合并所有因子的结果
-        summary_df = pd.concat(all_results, ignore_index=True)
-        
-        # 按cumulative_net_value倒序排序
-        summary_df = summary_df.sort_values('cumulative_net_value', ascending=False).reset_index(drop=True)
-        
-        # 保存汇总CSV文件
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        summary_csv_path = os.path.join(OUTPUT_DIR, f'所有因子汇总_{timestamp}.csv')
-        summary_df.to_csv(summary_csv_path, index=False, encoding='utf-8-sig')
-        
-        print("\n" + "="*80)
-        print("所有因子优化完成！")
-        print("="*80)
-        print(f"\n汇总CSV文件已保存: {summary_csv_path}")
-        print(f"共汇总 {len(summary_df)} 条结果")
-        print("按cumulative_net_value倒序排序")
-        
-        # 显示前10名
-        print("\n前10名结果:")
-        print(summary_df.head(10).to_string(index=False))
-    else:
-        print("\n" + "="*80)
-        print("所有因子优化完成！")
-        print("="*80)
-        print("\n警告: 没有结果数据，无法生成汇总CSV文件")
 
+    try:
+        if ENABLE_FILTER_OPTIMIZATION:
+            # ====================================================================================================
+            # 执行过滤因子优化（区域1）
+            # ====================================================================================================
 
+            logger.info("=" * 60)
+            logger.info("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
+            logger.info(f"筛选因子配置：使用 config.py 中的配置")
+            logger.info(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
 
+            for factor_name in filter_factor_names:
+                for factor_type in filter_factor_types:
+                    for keep_condition in filter_keep_conditions:
+                        for filter_rule in filter_rules:
+                            logger.info(f"开始优化过滤因子: {factor_name} | 类型: {factor_type} | 规则: {filter_rule} | 保留: {keep_condition}")
+
+                            results_df, csv_path, image_path = run_simple_optimization(
+                                factor_name=factor_name,
+                                param_values=filter_param_values,
+                                target_metric='sharpe_ratio',
+                                factor_type=factor_type,
+                                filter_rule=filter_rule,
+                                keep_condition=keep_condition,
+                                output_dir=OUTPUT_DIR,
+                                fund_data=fund_data,
+                                optimizer=optimizer,
+                            )
+
+                            logger.info(f"过滤因子 {factor_name} (type={factor_type}, keep={keep_condition}) 完成 → {csv_path}")
+
+                            # 收集结果用于汇总（修复问题 2.2: 去除不必要的 .copy()）
+                            results_df['filter_rule'] = filter_rule
+                            results_df['keep_condition'] = keep_condition
+                            results_df['factor_type'] = factor_type
+                            all_results.append(results_df)
+        else:
+            # ====================================================================================================
+            # 执行筛选因子优化（区域2）
+            # ====================================================================================================
+
+            logger.info("=" * 60)
+            logger.info("【模式：筛选因子优化】开始执行筛选因子优化（用于排序选股）")
+            logger.info(f"前置过滤因子: {[f[0] for f in config.pre_filter_factors]}")
+            logger.info(f"后置过滤因子: {[f[0] for f in config.post_filter_factors]}")
+
+            for factor_name in screening_factor_names:
+                for ascending in screening_ascending:
+                    logger.info(f"开始优化筛选因子: {factor_name} | 排序: {'升序' if ascending else '降序'}")
+
+                    results_df, csv_path, image_path = run_simple_optimization(
+                        factor_name=factor_name,
+                        param_values=screening_param_values,
+                        target_metric='sharpe_ratio',
+                        factor_type='screening',
+                        keep_condition=None,
+                        ascending=ascending,
+                        output_dir=OUTPUT_DIR,
+                        fund_data=fund_data,
+                        optimizer=optimizer,
+                    )
+
+                    logger.info(f"筛选因子 {factor_name} (ascending={ascending}) 完成 → {csv_path}")
+
+                    # 收集结果用于汇总
+                    results_df['filter_rule'] = 'N/A'
+                    results_df['keep_condition'] = 'N/A'
+                    results_df['factor_type'] = 'screening'
+                    all_results.append(results_df)
+
+        # ====================================================================================================
+        # 生成汇总CSV文件
+        # ====================================================================================================
+
+        if all_results:
+            summary_df = pd.concat(all_results, ignore_index=True)
+
+            # 修复问题 5.2: 按 target_metric 排序而非硬编码 cumulative_net_value
+            sort_col = 'sharpe_ratio' if 'sharpe_ratio' in summary_df.columns else 'cumulative_net_value'
+            summary_df = summary_df.sort_values(sort_col, ascending=False).reset_index(drop=True)
+
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            summary_csv_path = os.path.join(OUTPUT_DIR, f'所有因子汇总_{timestamp}.csv')
+            summary_df.to_csv(summary_csv_path, index=False, encoding='utf-8-sig')
+
+            logger.info("=" * 60)
+            logger.info("所有因子优化完成！")
+            logger.info(f"汇总CSV文件已保存: {summary_csv_path}")
+            logger.info(f"共汇总 {len(summary_df)} 条结果，按 {sort_col} 倒序排序")
+
+            # 显示前10名
+            top10_cols = ['factor_name', 'factor_param', sort_col, 'annual_return', 'max_drawdown']
+            display_cols = [c for c in top10_cols if c in summary_df.columns]
+            logger.info("\n前10名结果:\n" + summary_df[display_cols].head(10).to_string(index=False))
+        else:
+            logger.warning("所有因子优化完成，但没有结果数据，无法生成汇总CSV文件")
+
+    finally:
+        # 恢复原始 HDF 缓存（修复问题 1.1: 防止迭代污染）
+        optimizer.restore_cache()
 

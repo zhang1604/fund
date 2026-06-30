@@ -59,8 +59,8 @@ screening_factors = [
     # ('AdxPlus', False, 14, 0.5),
     # ('AdxVolWaves', True, 52, 1),
     # ('Alpha_factors.Alpha_048', False, 30, 0.1),
-        # ('Alpha_factors.Alpha_048', True, 40, 0.4),
-
+    # ('Alpha_factors.Alpha_002', False, 10, 1),
+    # ('Alpha_001', False, 10, 0.8)
     # ('Alpha101', False, 20, 0.5),
     # ('AmtShk', False, (5, 20), 0.5),  # 需要2个参数，作为元组传入
     # ('Amv', False, 20, 0.5),
@@ -82,7 +82,8 @@ screening_factors = [
     # ('CciBiasRatioStd', True, 20, 1),
     # ('CciBiasDiff', False, 24    , 1),
     # ('BearishCompositeSingle', False, 20 , 1),
-
+    # ('PctChange', True, 45, 0.9),
+    # ('MaSlope', True, 20, 0.4),
     # ('CciBiasRatio', False, 30, 1),
     # ('CciBiasRatioStd', True, 20, 1),
     # ('Cci_v3', False, 14, 0.5),
@@ -95,6 +96,7 @@ screening_factors = [
     # ('Dmom', False, 20, 0.5),
     # ('Drawdown', True, 20, 0.5),
     # ('DownTimeRatio', False, 30, 0.5),
+    # ('KdjJ', False, 5, 0.5),
     # ('ER', False, 15, 0.7),
     # ('Ema7Slope', False, 7, 0.5),
     # ('GainLossRatio', False, 30, 0.5),
@@ -208,10 +210,10 @@ factor_config = {
 # ====================================================================================================
 
 holding_config = {
-    'holding_period': 14,  # 持仓周期（天数）
-    'max_holding_count': 2,  # 最大持仓基金数量
+    'holding_period': 18,  # 持仓周期（天数）
+    'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [18],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [22],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
     'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
@@ -247,7 +249,7 @@ data_config = {
 
     # 注意计算数量，不然会倒置清洗数据后，没有基金数据
     # 修复 P2-02: 不再硬编码 250*1, 而是基于本配置启用的因子窗口动态推导
-    'min_kline_num': 250,
+    'min_kline_num': 250 * 5,
 }
 
 # ====================================================================================================
