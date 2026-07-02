@@ -108,7 +108,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 5  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 151  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
@@ -318,11 +318,25 @@ SCREENING_FACTOR_SPACE = {
     # 'ResidualVolatility': (10, 40, 5),
 
     # === Alpha101 系列 (Alphalens 因子) ===
-    'Alpha_001': (10, 61, 10),
+   'Alpha_001': (10, 61, 10),
     'Alpha_002': (10, 61, 10),
     'Alpha_003': (10, 61, 10),
     'Alpha_004': (10, 61, 10),
-    # 'Alpha_2
+    'Alpha_005': (10, 61, 10),
+    'Alpha_006': (10, 61, 10),
+    'Alpha_007': (10, 61, 10),
+    # 'Alpha_008': (10, 61, 10),
+    # 'Alpha_009': (10, 61, 10),
+    # 'Alpha_010': (10, 61, 10),
+    # 'Alpha_011': (10, 61, 10),
+    # 'Alpha_012': (10, 61, 10),
+    # 'Alpha_013': (10, 61, 10),
+    # 'Alpha_014': (10, 61, 10),
+    # 'Alpha_015': (10, 61, 10),
+    # 'Alpha_016': (10, 61, 10),
+    # 'Alpha_017': (10, 61, 10),
+    # 'Alpha_018': (10, 61, 10),
+    # 'Alpha_019': (10, 61, 10),
     # 'Alpha_020': (10, 61, 10),
     # 'Alpha_021': (10, 61, 10),
     # 'Alpha_023': (10, 61, 10),
@@ -1069,6 +1083,96 @@ class BayesianOptimizer:
                 print("\n操作已取消")
                 return 'abort'
 
+    def _check_bayesian_cache_consistency(self, bayesian_hdf_path):
+        """
+        检查贝叶斯缓存与当前配置的一致性
+
+        检查项：
+        1. 基金数量是否一致
+        2. 日期范围是否一致（与 config.backtest_time_config 对比）
+        3. 所需因子列是否存在于缓存中
+
+        Returns:
+            bool: True = 需要重新预计算，False = 缓存可用
+        """
+        try:
+            # 加载缓存数据进行检查
+            cached_data = load_from_hdf(bayesian_hdf_path)
+            cache_fund_count = len(cached_data)
+
+            # 1. 检查基金数量（与原始 market_data.h5 对比）
+            market_hdf_path = os.path.join(
+                getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv'),
+                'cache', 'market_data.h5'
+            )
+            if os.path.exists(market_hdf_path):
+                market_data = load_from_hdf(market_hdf_path)
+                market_fund_count = len(market_data)
+                if cache_fund_count != market_fund_count:
+                    logger.warning(
+                        f"[缓存检查] 基金数量不一致: 缓存={cache_fund_count}, market_data={market_fund_count}"
+                    )
+                    return True
+
+            # 2. 检查日期范围
+            if cached_data:
+                sample_df = next(iter(cached_data.values()))
+                cache_min_date = sample_df['date'].min()
+                cache_max_date = sample_df['date'].max()
+
+                # 与 config.backtest_time_config 对比
+                time_config = getattr(self.base_config, 'backtest_time_config', {})
+                expected_start = pd.Timestamp(time_config.get('start_date', '2021-01-01'))
+                expected_end = pd.Timestamp(time_config.get('end_date', '2025-12-31'))
+
+                # 允许 3 天误差（节假日调整）
+                if cache_min_date > expected_start + pd.Timedelta(days=3):
+                    logger.warning(
+                        f"[缓存检查] 起始日期不一致: 缓存={cache_min_date}, 期望={expected_start}"
+                    )
+                    return True
+                if cache_max_date < expected_end - pd.Timedelta(days=3):
+                    logger.warning(
+                        f"[缓存检查] 结束日期不一致: 缓存={cache_max_date}, 期望={expected_end}"
+                    )
+                    return True
+
+            # 3. 检查所需因子列是否存在
+            required_cols = set()
+            for factor_name, space in SCREENING_FACTOR_SPACE.items():
+                if not _is_sf_enabled(space):
+                    continue
+                if isinstance(space, tuple):
+                    param_range = space
+                else:
+                    param_range = space.get('param_range', (10, 40))
+
+                step = param_range[2] if len(param_range) > 2 else 1
+                if len(param_range) == 2:
+                    param_low, param_high = param_range
+                else:
+                    param_low, param_high, step = param_range
+
+                for param in range(param_low, param_high + 1, step):
+                    required_cols.add(f'{factor_name}_{param}')
+
+            # 检查缓存中是否包含所有必需因子列
+            if cached_data and required_cols:
+                sample_df = next(iter(cached_data.values()))
+                missing_cols = required_cols - set(sample_df.columns)
+                if missing_cols:
+                    logger.warning(
+                        f"[缓存检查] 缺少 {len(missing_cols)} 个因子列: {list(missing_cols)[:5]}..."
+                    )
+                    return True
+
+            logger.info(f"[缓存检查] 贝叶斯缓存一致性检查通过")
+            return False
+
+        except Exception as e:
+            logger.warning(f"[缓存检查] 检查失败，将重新预计算: {e}")
+            return True
+
     def _restore_trial_results(self, study):
         """
         从 SQLite study 恢复历史 trial 结果到 self.trial_results
@@ -1191,20 +1295,18 @@ class BayesianOptimizer:
         logger.info(f"后置过滤搜索: {enabled_postf}")
         logger.info("=" * 80)
 
-        self._precalculate_factors()
-
-        sampler = TPESampler(seed=42)
-
-        # SQLite 持久化存储，支持断点续传
+        # SQLite 持久化存储，支持断点续传（放在因子预计算之前）
         db_path = os.path.join(OUTPUT_DIR, 'bayesian_study.db')
         storage = f'sqlite:///{db_path}'
 
         # 环境变量 BAYESIAN_FORCE_RESTART=1 时强制删除旧 DB，全新运行
-        # 用于非交互式环境（后台任务、CI）避免卡在 input() 提示
         if os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
             if os.path.exists(db_path):
                 logger.info(f"强制重启模式：删除旧 DB: {db_path}")
                 os.remove(db_path)
+
+        study = None
+        resume_decision = None
 
         # 尝试加载已有 study（断点续传）
         try:
@@ -1214,6 +1316,39 @@ class BayesianOptimizer:
             )
             completed = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
             remaining = n_trials - completed
+
+            # === 搜索空间一致性检查 ===
+            # 如果参数分布变化（如因子组合数变化），续传会报错，需要提示用户
+            if completed > 0:
+                current_combos = _build_sf_combinations()
+                current_combo_count = len(current_combos)
+
+                # 获取第一个 trial 的 sf_combo 参数分布
+                first_trial = study.trials[0]
+                sf_combo_dist = first_trial.distributions.get('sf_combo', None)
+                if sf_combo_dist is not None:
+                    old_combo_count = len(sf_combo_dist.choices)
+                    if old_combo_count != current_combo_count:
+                        logger.warning(
+                            f"搜索空间不一致: 旧 study 中 sf_combo 有 {old_combo_count} 种组合，"
+                            f"当前有 {current_combo_count} 种组合。"
+                            f"这通常是因为修改了因子配置。"
+                        )
+                        choice = self._prompt_resume(
+                            db_path, completed, remaining,
+                            extra_options=[('restart', '删除历史，使用新搜索空间重新优化')]
+                        )
+                        if choice == 'resume':
+                            logger.warning("继续续传可能会报错，建议选择重新开始")
+                        elif choice == 'restart':
+                            _close_study_storage(study)
+                            os.remove(db_path)
+                            logger.info(f"已删除旧库: {db_path}")
+                            raise _RestartStudy()
+                        else:
+                            logger.info("用户取消运行")
+                            self.study = study
+                            return study
 
             if remaining <= 0:
                 logger.info(f"Study 已完成 {completed} trials（>= 目标 {n_trials}）")
@@ -1231,7 +1366,7 @@ class BayesianOptimizer:
                     os.remove(db_path)
                     logger.info(f"已删除旧库: {db_path}")
                     raise _RestartStudy()
-                else:  # abort
+                else:
                     logger.info("用户取消运行")
                     self.study = study
                     return study
@@ -1240,23 +1375,70 @@ class BayesianOptimizer:
                 choice = self._prompt_resume(db_path, completed, remaining)
                 if choice == 'resume':
                     logger.info(f"[断点续传] 已完成 {completed} trials，还需 {remaining} trials")
-                    restored = self._restore_trial_results(study)
-                    if restored == 0 and completed > 0:
-                        logger.warning(
-                            f"旧版 SQLite 库中有 {completed} 个 trials 但无法恢复回测指标，"
-                            f"建议删除 {db_path} 后重新运行"
-                        )
+                    resume_decision = 'resume'
                     n_trials = remaining
                 elif choice == 'restart':
                     _close_study_storage(study)
                     os.remove(db_path)
                     logger.info(f"已删除旧库，从头开始: {db_path}")
                     raise _RestartStudy()
-                else:  # abort
+                else:
                     logger.info("用户取消运行")
                     self.study = study
                     return study
         except _RestartStudy:
+            resume_decision = 'restart'
+        except Exception:
+            # 首次运行或其他错误：创建新 study
+            resume_decision = 'new'
+
+        # === 断点续传确认完成，开始因子预计算 ===
+
+        # 如果是续传，检查是否需要重新预计算因子（用户可能修改了配置）
+        if resume_decision == 'resume':
+            bayesian_hdf_path = os.path.join(
+                getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv'),
+                'cache', 'fund_data_with_factors_bayesian.h5'
+            )
+            if os.path.exists(bayesian_hdf_path):
+                # === 贝叶斯缓存一致性检查 ===
+                should_recompute = self._check_bayesian_cache_consistency(bayesian_hdf_path)
+
+                if should_recompute:
+                    logger.warning("[断点续传] 贝叶斯缓存与当前配置不一致，需要重新预计算因子")
+                    self._precalculate_factors()
+                else:
+                    logger.info(f"[断点续传] 检测到已有的贝叶斯缓存，跳过因子预计算")
+                    # 直接从缓存加载 fund_data 到内存
+                    self.fund_data = load_from_hdf(bayesian_hdf_path)
+                    logger.info(f"[断点续传] 已从缓存加载 {len(self.fund_data)} 只基金数据")
+
+                # 恢复历史 trial 结果
+                study = optuna.load_study(
+                    study_name='fund_rotation_bayesian',
+                    storage=storage,
+                )
+                restored = self._restore_trial_results(study)
+                if restored == 0 and completed > 0:
+                    logger.warning(
+                        f"旧版 SQLite 库中有 {completed} 个 trials 但无法恢复回测指标，"
+                        f"建议删除 {db_path} 后重新运行"
+                    )
+            else:
+                # 缓存丢失，需要重新预计算
+                logger.warning("[断点续传] 贝叶斯缓存丢失，需要重新预计算因子")
+                self._precalculate_factors()
+                study = optuna.load_study(
+                    study_name='fund_rotation_bayesian',
+                    storage=storage,
+                )
+                restored = self._restore_trial_results(study)
+        else:
+            # 重新开始或首次运行：预计算因子
+            self._precalculate_factors()
+
+            # 创建新 study
+            sampler = TPESampler(seed=42)
             study = optuna.create_study(
                 direction=OPTIMIZATION_DIRECTION,
                 sampler=sampler,
@@ -1265,16 +1447,15 @@ class BayesianOptimizer:
                 load_if_exists=True,
             )
             logger.info(f"[新 Study] SQLite 存储: {db_path}")
-        except KeyError:
-            # 首次运行：库里没有该 study，创建一个新的
-            study = optuna.create_study(
-                direction=OPTIMIZATION_DIRECTION,
-                sampler=sampler,
-                study_name='fund_rotation_bayesian',
-                storage=storage,
-                load_if_exists=True,
+
+        # 恢复 fund_data（如果预计算后被释放了）
+        if self.fund_data is None:
+            bayesian_hdf_path = os.path.join(
+                getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv'),
+                'cache', 'fund_data_with_factors_bayesian.h5'
             )
-            logger.info(f"[新 Study] SQLite 存储: {db_path}")
+            if os.path.exists(bayesian_hdf_path):
+                self.fund_data = load_from_hdf(bayesian_hdf_path)
 
         # catch=(Exception,): 单个 trial 失败时记录为 failed 而非终止整个优化
         study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS,
