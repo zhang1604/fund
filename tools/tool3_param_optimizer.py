@@ -58,7 +58,7 @@ OPT_REALLOCATE_FUNDS = False
 
 # 4. 优化偏移天数
 OPT_OFFSET_LIST = True
-OFFSET_RANGE = range(0, 10, 1)
+OFFSET_RANGE = range(0, 5, 1)
 
 # 5. 优化前置过滤因子
 OPT_PRE_FILTER = False

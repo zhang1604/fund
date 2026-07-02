@@ -49,8 +49,10 @@ pre_filter_factors = [
 # 贝叶斯优化最优参数 (2026-07-02)
 # 累计净值: 2.0973, 夏普比率: 0.6267, 年化收益: 16.03%, 最大回撤: 29.95%
 screening_factors = [
-   ('Alpha_001', False, 50, 0.8),
-    ('Alpha_044', False, 50, 0.4)
+   ('Alpha_001', False, 10, 0.9),
+    ('Alpha_004', False, 40, 0.4),
+        ('Alpha_044', False, 50, 0.4)
+
 ]
 
 # 后置过滤因子配置
@@ -69,7 +71,7 @@ post_filter_factors = [
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
-    # ('Alpha006', 20, 'pct:<30', True),  # 保留收盘价排名前50%的数据
+    ('MaxDrawdown', 20, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 50, 'pct:<30', False),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
 
@@ -88,10 +90,10 @@ factor_config = {
 
 # 贝叶斯优化最优参数 (2026-07-02)
 holding_config = {
-    'holding_period': 13,  # 持仓周期（天数）
-    'max_holding_count': 4,  # 最大持仓基金数量
+    'holding_period': 11,  # 持仓周期（天数）
+    'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [12],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [9],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
     'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）

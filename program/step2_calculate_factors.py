@@ -149,8 +149,15 @@ def post_filtering(df, post_filter_factors):
 
 def save_to_hdf(data, file_path):
     """
-    保存数据到HDF文件（优化版本，压缩存储）
-    
+    保存数据到HDF文件（保留 float64 精度，避免 tool3/tool4 与 backtest 结果不一致）
+
+    修复：原先将 float64 降级为 float32 以节省空间，但 float32 精度损失会改变
+    AvgAmount_Filter 等因子列的边界值，导致 delete_pre_filter 在调仓日选基时
+    排名翻转，选出不同基金。backtest 用 calc_factors 内存返回值（float64），
+    tool3/tool4 用 load_from_hdf 磁盘版（float32），两者净值差 0.6%。
+
+    保留 int64→int32 降级（int32 范围 ±21亿，无精度损失）。
+
     Parameters:
     data (dict): 要保存的数据字典
     file_path (str): HDF文件路径
@@ -159,28 +166,20 @@ def save_to_hdf(data, file_path):
         cache_dir = os.path.dirname(file_path)
         if not os.path.exists(cache_dir):
             os.makedirs(cache_dir)
-        
+
         with pd.HDFStore(file_path, mode='w', complevel=9, complib='blosc') as store:
             for symbol, df in data.items():
                 df_optimized = df.copy()
 
                 for col in df_optimized.columns:
-                    if df_optimized[col].dtype == 'float64':
-                        if df_optimized[col].isna().all():
-                            df_optimized[col] = df_optimized[col].astype('float32')
-                        else:
-                            min_val = df_optimized[col].min()
-                            max_val = df_optimized[col].max()
-                            if min_val >= -3.4e38 and max_val <= 3.4e38:
-                                df_optimized[col] = df_optimized[col].astype('float32')
-                    elif df_optimized[col].dtype == 'int64':
+                    if df_optimized[col].dtype == 'int64':
                         min_val = df_optimized[col].min()
                         max_val = df_optimized[col].max()
                         if min_val >= -2147483648 and max_val <= 2147483647:
                             df_optimized[col] = df_optimized[col].astype('int32')
 
                 store.put(str(symbol), df_optimized, format='table')
-        
+
         print(f"✅ 因子数据已保存到 {file_path}")
     except Exception as e:
         print(f"❌ 保存因子数据到HDF文件失败: {str(e)}")
@@ -242,6 +241,7 @@ def calc_factors(config_module, fund_data=None):
 
     # 修复 P0-3: 写入缓存 meta，供下游工具（tool4 等）校验新鲜度。
     # 记录 market_data.h5 mtime + factor_config 指纹；任一变更即触发下游重建。
+    # 注：下面三个变量复用函数 211-213 行的局部定义，确保指纹与实际计算使用的因子列表一致。
     try:
         from program.utils.cache_kit import write_hdf_cache_meta, compute_config_fingerprint
         market_data_file = os.path.join(fund_path, 'cache', 'market_data.h5')

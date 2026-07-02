@@ -67,6 +67,39 @@ class _RestartStudy(Exception):
     pass
 
 
+def _close_study_storage(study):
+    """关闭 study 持有的 RDB 连接，释放 SQLite 文件锁（Windows 删除 db 文件前必需）
+
+    load_study() 创建的 RDBStorage 通过 SQLAlchemy 持有打开的 SQLite 连接，
+    若不显式关闭，Windows 上 os.remove() 会抛 PermissionError [WinError 32]。
+
+    Optuna 存储结构:
+    study._storage → _CachedStorage
+    study._storage._backend → RDBStorage
+    study._storage._backend.engine → SQLAlchemy Engine
+    engine.dispose() → 关闭所有连接，释放文件锁
+    """
+    try:
+        storage = getattr(study, '_storage', None)
+        if storage is not None:
+            backend = getattr(storage, '_backend', None)
+            if backend is not None:
+                engine = getattr(backend, 'engine', None)
+                if engine is not None:
+                    dispose = getattr(engine, 'dispose', None)
+                    if callable(dispose):
+                        dispose()
+                session_cls = getattr(backend, '_scoped_session', None)
+                if session_cls is not None:
+                    remove = getattr(session_cls, 'remove', None)
+                    if callable(remove):
+                        remove()
+    except Exception:
+        pass
+    import gc
+    gc.collect()
+
+
 # ====================================================================================================
 # 优化参数配置
 # ====================================================================================================
@@ -75,7 +108,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 10  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 5  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
@@ -289,99 +322,85 @@ SCREENING_FACTOR_SPACE = {
     'Alpha_002': (10, 61, 10),
     'Alpha_003': (10, 61, 10),
     'Alpha_004': (10, 61, 10),
-    'Alpha_005': (10, 61, 10),
-    'Alpha_006': (10, 61, 10),
-    'Alpha_007': (10, 61, 10),
-    'Alpha_008': (10, 61, 10),
-    'Alpha_009': (10, 61, 10),
-    'Alpha_010': (10, 61, 10),
-    'Alpha_011': (10, 61, 10),
-    'Alpha_012': (10, 61, 10),
-    'Alpha_013': (10, 61, 10),
-    'Alpha_014': (10, 61, 10),
-    'Alpha_015': (10, 61, 10),
-    'Alpha_016': (10, 61, 10),
-    'Alpha_017': (10, 61, 10),
-    'Alpha_018': (10, 61, 10),
-    'Alpha_019': (10, 61, 10),
-    'Alpha_020': (10, 61, 10),
-    'Alpha_021': (10, 61, 10),
-    'Alpha_023': (10, 61, 10),
-    'Alpha_024': (10, 61, 10),
-    'Alpha_025': (10, 61, 10),
-    'Alpha_026': (10, 61, 10),
-    'Alpha_027': (10, 61, 10),
-    'Alpha_028': (10, 61, 10),
-    'Alpha_029': (10, 61, 10),
-    'Alpha_030': (10, 61, 10),
-    'Alpha_031': (10, 61, 10),
-    'Alpha_032': (10, 61, 10),
-    'Alpha_033': (10, 61, 10),
-    'Alpha_034': (10, 61, 10),
-    'Alpha_035': (10, 61, 10),
-    'Alpha_036': (10, 61, 10),
-    'Alpha_037': (10, 61, 10),
-    'Alpha_038': (10, 61, 10),
-    'Alpha_039': (10, 61, 10),
-    'Alpha_040': (10, 61, 10),
-    'Alpha_041': (10, 61, 10),
-    'Alpha_043': (10, 61, 10),
-    'Alpha_044': (10, 61, 10),
-    'Alpha_045': (10, 61, 10),
-    'Alpha_046': (10, 61, 10),
-    'Alpha_047': (10, 61, 10),
-    'Alpha_048': (10, 61, 10),
-    'Alpha_049': (10, 61, 10),
-    'Alpha_050': (10, 61, 10),
-    'Alpha_051': (10, 61, 10),
-    'Alpha_052': (10, 61, 10),
-    'Alpha_053': (10, 61, 10),
-    'Alpha_054': (10, 61, 10),
-    'Alpha_055': (10, 61, 10),
-    'Alpha_056': (10, 61, 10),
-    'Alpha_057': (10, 61, 10),
-    'Alpha_058': (10, 61, 10),
-    'Alpha_059': (10, 61, 10),
-    'Alpha_060': (10, 61, 10),
-    'Alpha_061': (10, 61, 10),
-    'Alpha_062': (10, 61, 10),
-    'Alpha_063': (10, 61, 10),
-    'Alpha_064': (10, 61, 10),
-    'Alpha_065': (10, 61, 10),
-    'Alpha_066': (10, 61, 10),
-    'Alpha_067': (10, 61, 10),
-    'Alpha_068': (10, 61, 10),
-    'Alpha_069': (10, 61, 10),
-    'Alpha_070': (10, 61, 10),
-    'Alpha_071': (10, 61, 10),
-    'Alpha_072': (10, 61, 10),
-    'Alpha_073': (10, 61, 10),
-    'Alpha_074': (10, 61, 10),
-    'Alpha_075': (10, 61, 10),
-    'Alpha_076': (10, 61, 10),
-    'Alpha_077': (10, 61, 10),
-    'Alpha_078': (10, 61, 10),
-    'Alpha_079': (10, 61, 10),
-    'Alpha_080': (10, 61, 10),
-    'Alpha_081': (10, 61, 10),
-    'Alpha_082': (10, 61, 10),
-    'Alpha_084': (10, 61, 10),
-    'Alpha_085': (10, 61, 10),
-    'Alpha_086': (10, 61, 10),
-    'Alpha_087': (10, 61, 10),
-    'Alpha_088': (10, 61, 10),
-    'Alpha_089': (10, 61, 10),
-    'Alpha_090': (10, 61, 10),
-    'Alpha_091': (10, 61, 10),
-    'Alpha_092': (10, 61, 10),
-    'Alpha_093': (10, 61, 10),
-    'Alpha_094': (10, 61, 10),
-    'Alpha_095': (10, 61, 10),
-    'Alpha_096': (10, 61, 10),
-    'Alpha_097': (10, 61, 10),
-    'Alpha_098': (10, 61, 10),
-    'Alpha_099': (10, 61, 10),
-    'Alpha_100': (10, 61, 10),
+    # 'Alpha_2
+    # 'Alpha_020': (10, 61, 10),
+    # 'Alpha_021': (10, 61, 10),
+    # 'Alpha_023': (10, 61, 10),
+    # 'Alpha_024': (10, 61, 10),
+    # 'Alpha_025': (10, 61, 10),
+    # 'Alpha_026': (10, 61, 10),
+    # 'Alpha_027': (10, 61, 10),
+    # 'Alpha_028': (10, 61, 10),
+    # 'Alpha_029': (10, 61, 10),
+    # 'Alpha_030': (10, 61, 10),
+    # 'Alpha_031': (10, 61, 10),
+    # 'Alpha_032': (10, 61, 10),
+    # 'Alpha_033': (10, 61, 10),
+    # 'Alpha_034': (10, 61, 10),
+    # 'Alpha_035': (10, 61, 10),
+    # 'Alpha_036': (10, 61, 10),
+    # 'Alpha_037': (10, 61, 10),
+    # 'Alpha_038': (10, 61, 10),
+    # 'Alpha_039': (10, 61, 10),
+    # 'Alpha_040': (10, 61, 10),
+    # 'Alpha_041': (10, 61, 10),
+    # 'Alpha_043': (10, 61, 10),
+    # 'Alpha_044': (10, 61, 10),
+    # 'Alpha_045': (10, 61, 10),
+    # 'Alpha_046': (10, 61, 10),
+    # 'Alpha_047': (10, 61, 10),
+    # 'Alpha_048': (10, 61, 10),
+    # 'Alpha_049': (10, 61, 10),
+    # 'Alpha_050': (10, 61, 10),
+    # 'Alpha_051': (10, 61, 10),
+    # 'Alpha_052': (10, 61, 10),
+    # 'Alpha_053': (10, 61, 10),
+    # 'Alpha_054': (10, 61, 10),
+    # 'Alpha_055': (10, 61, 10),
+    # 'Alpha_056': (10, 61, 10),
+    # 'Alpha_057': (10, 61, 10),
+    # 'Alpha_058': (10, 61, 10),
+    # 'Alpha_059': (10, 61, 10),
+    # 'Alpha_060': (10, 61, 10),
+    # 'Alpha_061': (10, 61, 10),
+    # 'Alpha_062': (10, 61, 10),
+    # 'Alpha_063': (10, 61, 10),
+    # 'Alpha_064': (10, 61, 10),
+    # 'Alpha_065': (10, 61, 10),
+    # 'Alpha_066': (10, 61, 10),
+    # 'Alpha_067': (10, 61, 10),
+    # 'Alpha_068': (10, 61, 10),
+    # 'Alpha_069': (10, 61, 10),
+    # 'Alpha_070': (10, 61, 10),
+    # 'Alpha_071': (10, 61, 10),
+    # 'Alpha_072': (10, 61, 10),
+    # 'Alpha_073': (10, 61, 10),
+    # 'Alpha_074': (10, 61, 10),
+    # 'Alpha_075': (10, 61, 10),
+    # 'Alpha_076': (10, 61, 10),
+    # 'Alpha_077': (10, 61, 10),
+    # 'Alpha_078': (10, 61, 10),
+    # 'Alpha_079': (10, 61, 10),
+    # 'Alpha_080': (10, 61, 10),
+    # 'Alpha_081': (10, 61, 10),
+    # 'Alpha_082': (10, 61, 10),
+    # 'Alpha_084': (10, 61, 10),
+    # 'Alpha_085': (10, 61, 10),
+    # 'Alpha_086': (10, 61, 10),
+    # 'Alpha_087': (10, 61, 10),
+    # 'Alpha_088': (10, 61, 10),
+    # 'Alpha_089': (10, 61, 10),
+    # 'Alpha_090': (10, 61, 10),
+    # 'Alpha_091': (10, 61, 10),
+    # 'Alpha_092': (10, 61, 10),
+    # 'Alpha_093': (10, 61, 10),
+    # 'Alpha_094': (10, 61, 10),
+    # 'Alpha_095': (10, 61, 10),
+    # 'Alpha_096': (10, 61, 10),
+    # 'Alpha_097': (10, 61, 10),
+    # 'Alpha_098': (10, 61, 10),
+    # 'Alpha_099': (10, 61, 10),
+    # 'Alpha_100': (10, 61, 10),
 }
 
 # ====================================================================================================
@@ -1208,6 +1227,7 @@ class BayesianOptimizer:
                     self.study = study
                     return study
                 elif choice == 'restart':
+                    _close_study_storage(study)
                     os.remove(db_path)
                     logger.info(f"已删除旧库: {db_path}")
                     raise _RestartStudy()
@@ -1228,6 +1248,7 @@ class BayesianOptimizer:
                         )
                     n_trials = remaining
                 elif choice == 'restart':
+                    _close_study_storage(study)
                     os.remove(db_path)
                     logger.info(f"已删除旧库，从头开始: {db_path}")
                     raise _RestartStudy()
