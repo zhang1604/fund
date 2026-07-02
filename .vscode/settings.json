@@ -1,5 +1,0 @@
-{
-    "python-envs.defaultEnvManager": "ms-python.python:conda",
-    "python-envs.defaultPackageManager": "ms-python.python:conda",
-    "livePreview.defaultPreviewPath": "/data/回测结果/capital_curve.html"
-}

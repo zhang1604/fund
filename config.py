@@ -46,134 +46,11 @@ pre_filter_factors = [
 # 排序方式: True为升序(从小到大), False为降序(从大到小)
 # 举例: ('VWapBias', False, 600, 0.5)
 # 注意：对于需要多个参数的因子，参数应为元组格式
+# 贝叶斯优化最优参数 (2026-07-02)
+# 累计净值: 2.0973, 夏普比率: 0.6267, 年化收益: 16.03%, 最大回撤: 29.95%
 screening_factors = [
-    # 所有因子，自动生成
-    # ('9_SharpeMomentum', False, 20, 0.5),
-    # ('ADX', False, 20, 1),
-    # ('AO', False, 15, 1),
-    #     ('AO', False, (6,50), 1),
-    # ('AdxVolWaves', True, 19, 1),
-
-    # ('ATR', False, 20, 0.5),
-    # ('AdxMinus', False, 14, 0.5),
-    # ('AdxPlus', False, 14, 0.5),
-    # ('AdxVolWaves', True, 52, 1),
-    # ('Alpha_factors.Alpha_048', False, 30, 0.1),
-    # ('Alpha_factors.Alpha_002', False, 10, 1),
-    # ('Alpha_001', False, 10, 0.8)
-    # ('Alpha101', False, 20, 0.5),
-    # ('AmtShk', False, (5, 20), 0.5),  # 需要2个参数，作为元组传入
-    # ('Amv', False, 20, 0.5),
-    # ('AtrCloseRatio', False, 30, 0.5),
-    # ('BOP', False, 20, 0.5),
-    # ('BearishComposite', False, 20, 0.5),
-    # ('BearishCompositeSingle', False, 34, 1),
-    # ('Bias', False, 20, 1),
-    # ('BiasSma', False, 20, 0.5),
-    # ('Boll', False, 20, 0.5),
-    # ('Bolling', False, 20, 0.5),
-    # ('bias_signal', True, 20, 1),
-    # ('BOLL_Width', False, 20, 0.5),
-    # ('BreakoutPct', False, 20, 0.5),
-    # ('Cci', False, 14, 0.5),
-    # ('Cci_EMA', False, 100, 0.5),
-    # ('SVWapBias', False, 20, 1),
-
-    # ('CciBiasRatioStd', True, 20, 1),
-    # ('CciBiasDiff', False, 24    , 1),
-    # ('BearishCompositeSingle', False, 20 , 1),
-    # ('PctChange', True, 45, 0.9),
-    # ('MaSlope', True, 20, 0.4),
-    # ('CciBiasRatio', False, 30, 1),
-    # ('CciBiasRatioStd', True, 20, 1),
-    # ('Cci_v3', False, 14, 0.5),
-    # ('Cci_v4', False, 14, 0.5),
-    # ('Cci_v5', False, 12, 1.3),
-    # ('CirculatingMcap', False, 20, 0.5),
-    # ('ClosePctChangeMax', False, 30, 0.5),
-    # ('Cmo', False, 20, 0.5),
-    # ('DaXueSheng', False, 20, 0.5),
-    # ('Dmom', False, 20, 0.5),
-    # ('Drawdown', True, 20, 0.5),
-    # ('DownTimeRatio', False, 30, 0.5),
-    # ('KdjJ', False, 5, 0.5),
-    # ('ER', False, 15, 0.7),
-    # ('Ema7Slope', False, 7, 0.5),
-    # ('GainLossRatio', False, 30, 0.5),
-    # ('Hdd', False, 20, 0.5),
-    # ('ILLIQ', False, 20, 0.5),
-    # ('ILLQStd', False, 40, 0.5),
-    # ('Ichimoku', False, 20, 0.5),
-    # ('Kdj', False, 14, 0.5),
-    # ('KdjJ', False, 5, 0.5),
-    # ('Keltnerchannel', False, 20, 0.5),
-    # ('MAAMT', False, 20, 0.5),
-    # ('MA_Alignment', False, 20, 0.5),
-    # ('MA_Cross', False, (40, 400), 0.5),  # 需要2个参数，作为元组传入
-    # ('MACDDif', False, 12, 0.5),
-    # ('MaSlope', False, 20, 0.5),
-    # ('MarketVolumeGrowth', False, 20, 0.5),
-    # ('MaxDrawdown', True, 60, 0.5),
-    # ('MLRsi', False, (14, True, 'Ema', 4, 6, 15, 85, 5, 8, 800, 1500), 0.5),  # 需要11个参数，作为元组传入
-    # ('NatGator', False, 20, 0.5),
-    # ('NATR_Pct', True, 20,1 ),
-    # ('PctChange', False, 30, 0.5),
-    # ('PctChangeABSMax', False, 30, 0.5),
-    # ('PctChangeMax', False, 30, 0.5),
-    # ('PctMax', False, 30, 0.5),
-
-
-    # ('PSY', False, 12, 0.5),
-    # ('QuoteVolumeMean', False, 20, 0.5),
-    # ('QuoteVolumeMeanQ', False, 72, 0.5),
-    # ('QuoteVolumeTpBias', False, 20, 0.5),
-    # ('QuoteVolumeVar', False, 20, 0.5),
-    # ('Rejection_Max', False, 20, 0.5),
-    # ('ResidualVolatility', True, 20, 0.5),
-    # ('Rsi', False, 20, 0.4),
-
-
-    # ('SVWapBias', False, 20, 1),
-
-    # ('TMV', False, 20, 0.5),
-    # ('TrendConfirm', False, 20, 0.5),
-    # ('Trend_score', False, 20, 0.5),
-    # ('Trend_score2', False, 20, 0.5),
-    # ('TurnoverRate', False, 20, 0.5),
-    # ('UpRatio', False, 60, 0.5),
-    # ('UpTimeRatio', False, 30, 0.5),
-    # ('UpVolRatio', False, 20, 0.5),
-    # ('VAB_Peak', True, 52, 1),
-    # ('VP_Momentum_Ratio', False, (20, 20, 20), 0.5),  # 需要3个参数，作为元组传入
-
-
-    # ('VWapBias_Optimized', False, 20, 0.5),
-    # ('Vatsm', False, 20, 0.5),
-    # ('VegasTunnelBias', False, 20, 0.5),
-    # ('Vlt', False, 20, 0.5),
-
-
-    # ('Volume', False, 20, 0.5),
-    # ('VolumeMeanD', False, 20, 0.5),
-    # ('VolumeMeanRatio', False, 20, 0.5),
-    # ('VolumeMeanRatio_fall', False, 20, 0.5),
-    # ('VolumeStdRatio', False, 20, 0.5),
-    # ('VolumeUP', False, 20, 0.5),
-    # ('VolumeUpTimeRatio', False, 20, 0.5),
-    # ('Volume_RS', False, 20, 0.5),
-    # ('Volume_Ratio', False, 20, 0.5),
-    # ('Vr', False, 20, 0.5),
-    # ('Week_High', False, 20, 0.5),
-    # ('WeightedFrequency', False, 20, 0.5),
-    # ('Z-CCI_EMA', False, 6, 1),
-    # ('ZfAbsMean', False, 20, 0.5),
-    # ('Zfstd', False, 20, 0.5),
-    # ('alpha_9', False, 20, 0.5),
-    # ('bias_signal', False, 20, 0.5),
-    # ('cdyh-Vatsm', False, 20, 0.5),
-    # ('多头止盈', False, 20, 0.5),
-    # ('改良的VWBias', False, 20, 0.5),
-    # ('roc', False, 20, 0.5),
+   ('Alpha_001', False, 50, 0.8),
+    ('Alpha_044', False, 50, 0.4)
 ]
 
 # 后置过滤因子配置
@@ -209,11 +86,12 @@ factor_config = {
 # 持仓配置
 # ====================================================================================================
 
+# 贝叶斯优化最优参数 (2026-07-02)
 holding_config = {
-    'holding_period': 18,  # 持仓周期（天数）
-    'max_holding_count': 5,  # 最大持仓基金数量
+    'holding_period': 13,  # 持仓周期（天数）
+    'max_holding_count': 4,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [22],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [12],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
     'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）

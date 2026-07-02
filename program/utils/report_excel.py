@@ -29,8 +29,12 @@ def save_backtest_results_to_excel(evaluation_results, config, holdings_df=None)
     """
     # Excel文件路径
     # 修复 P0-03: 改为基于 __file__ 的相对路径, 兼容 Windows/Linux/macOS
+    # 修复 P2-3: 改用 config.output_path，与 plotly_chart 图表输出同目录（回测结果），
+    # 不再硬编码 backtest_results，避免 Excel 与图表分散到两个目录。
     from pathlib import Path as _Path
-    _BASE = _Path(__file__).parent.parent.parent / 'data' / 'backtest_results'
+    _output = getattr(config, 'output_path', 'data/回测结果')
+    _p = _Path(_output)
+    _BASE = _p if _p.is_absolute() else _Path(__file__).resolve().parent.parent.parent / _output
     _BASE.mkdir(parents=True, exist_ok=True)
     excel_path = str(_BASE / 'backtest_summary.xlsx')
     

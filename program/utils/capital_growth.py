@@ -23,53 +23,6 @@ logger = logging.getLogger('fund_rotation.capital_growth')
 def load_from_hdf(file_path):
     """
     从HDF文件加载数据
-    """
-
-    start_date_dt = datetime.strptime(start_date, '%Y-%m-%d')
-    end_date_dt = datetime.strptime(end_date, '%Y-%m-%d')
-
-    benchmark_file = os.path.join(fund_path, '159919.csv')
-    benchmark_data1 = None
-    if os.path.exists(benchmark_file):
-        try:
-            benchmark_data1 = pd.read_csv(benchmark_file)
-            # 转换日期列为datetime类型
-            benchmark_data1['date'] = pd.to_datetime(benchmark_data1['date'])
-            # 筛选回测时间段内的数据
-            benchmark_data1 = benchmark_data1[(benchmark_data1['date'] >= start_date_dt) & (benchmark_data1['date'] <= end_date_dt)]
-            # 重置索引
-            benchmark_data1 = benchmark_data1.reset_index(drop=True)
-            print("✅ 基准数据1（沪深300ETF）加载成功")
-        except Exception as e:
-            print(f"❌ 加载基准数据1时出错: {str(e)}")
-            benchmark_data1 = None
-    else:
-        print("❌ 未找到基准数据1文件，将不绘制基准曲线1")
-    
-    # 尝试加载创业板ETF作为基准数据2
-    benchmark_file2 = os.path.join(fund_path, '159952.csv')
-    benchmark_data2 = None
-    if os.path.exists(benchmark_file2):
-        try:
-            benchmark_data2 = pd.read_csv(benchmark_file2)
-            # 转换日期列为datetime类型
-            benchmark_data2['date'] = pd.to_datetime(benchmark_data2['date'])
-            # 筛选回测时间段内的数据
-            benchmark_data2 = benchmark_data2[(benchmark_data2['date'] >= start_date_dt) & (benchmark_data2['date'] <= end_date_dt)]
-            # 重置索引
-            benchmark_data2 = benchmark_data2.reset_index(drop=True)
-            print("✅ 基准数据2（创业板ETF）加载成功")
-        except Exception as e:
-            print(f"❌ 加载基准数据2时出错: {str(e)}")
-            benchmark_data2 = None
-    else:
-        print("❌ 未找到基准数据2文件，将不绘制基准曲线2")
-    
-    return benchmark_data1, benchmark_data2
-
-def load_from_hdf(file_path):
-    """
-    从HDF文件加载数据
     
     Parameters:
     file_path (str): HDF文件路径
@@ -93,13 +46,13 @@ def load_from_hdf(file_path):
                     data[symbol] = store.get(key)
                     
                 except Exception as e:
-                    print(f"❌ 加载基金 {symbol} 失败: {str(e)}")
+                    # print(f"[ERROR] 加载基金 {symbol} 失败: {str(e)}")
                     continue
                     
-        print(f"✅ 成功从{file_path} 加载{len(data)} 只基金的数据")
+        # print(f"[OK] 成功从{file_path} 加载{len(data)} 只基金的数据")
         return data
     except Exception as e:
-        print(f"❌ 从HDF文件加载数据失败: {str(e)}")
+        # print(f"[ERROR] 从HDF文件加载数据失败: {str(e)}")
         import traceback
         traceback.print_exc()
         return {}
@@ -120,7 +73,7 @@ def delete_pre_filter(fund_data, pre_filter_factors):
     # print(f"前置过滤因子配置: {pre_filter_factors}")
     
     if not pre_filter_factors:
-        print("❌ 没有前置过滤因子，跳过前置过滤")
+        # print("[INFO] 没有前置过滤因子，跳过前置过滤")
         return fund_data
     
     # 为排名和百分位过滤预先计算所有基金的最新因子值、排名和百分位数
@@ -149,15 +102,12 @@ def delete_pre_filter(fund_data, pre_filter_factors):
             # 预计算排名（降序）
             temp_df = pd.DataFrame(factor_values, columns=['symbol', 'value'])
             temp_df['rank'] = temp_df['value'].rank(ascending=False)
-            rank_dict = {row['symbol']: row['rank'] for _, row in temp_df.iterrows()}
+            rank_dict = dict(zip(temp_df['symbol'], temp_df['rank']))
             factor_ranks_dict[factor_col_name] = rank_dict
             
-            # 预计算百分位数
-            all_values = np.array([val for _, val in factor_values])
-            percentile_dict = {}
-            for symbol, val in factor_values:
-                percentile = (np.sum(all_values < val) / len(all_values)) * 100
-                percentile_dict[symbol] = percentile
+            # 预计算百分位数 (O(n log n), 替代原 O(n²) 逐元素比较)
+            temp_df['percentile'] = (temp_df['value'].rank() - 1) / len(temp_df) * 100
+            percentile_dict = dict(zip(temp_df['symbol'], temp_df['percentile']))
             factor_percentiles_dict[factor_col_name] = percentile_dict
     
     filtered_data = {}
@@ -271,7 +221,7 @@ def delete_pre_filter(fund_data, pre_filter_factors):
                             removed_count += 1
                             # print(f"  剔除基金 {symbol}: 满足条件 {factor_col_name} {filter_rule}")
             else:
-                print(f"❌ 警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
+                print(f"警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
 
         # 如果满足所有前置条件，则保留该基金
         if is_valid:
@@ -327,7 +277,11 @@ def calculate_shares_with_min_limit(selected_symbols, fund_data, date, total_cap
     for symbol in selected_symbols:
         if symbol in fund_data:
             df = fund_data[symbol]
-            df_filtered = df[df['date'] <= date]
+            if isinstance(df.index, pd.DatetimeIndex):
+                pos = df.index.searchsorted(date, side='right')
+                df_filtered = df.iloc[:pos]
+            else:
+                df_filtered = df[df['date'] <= date]
             if not df_filtered.empty and 'close' in df_filtered.columns:
                 latest_price = df_filtered['close'].iloc[-1]
                 if not pd.isna(latest_price) and latest_price > 0:
@@ -430,7 +384,7 @@ def aggregate_factors(fund_data, screening_factors):
     # print(f"开始聚合因子，筛选因子数量 {len(screening_factors)}")
     
     if not screening_factors:
-        print("❌ 没有筛选因子，使用默认排序")
+        # print("[INFO] 没有筛选因子，使用默认排序")
         # 如果没有筛选因子，则按基金代码排序
         score_data = []
         for symbol, df in fund_data.items():
@@ -474,7 +428,7 @@ def aggregate_factors(fund_data, screening_factors):
             temp_df['normalized_score'] = (total_count - temp_df['rank'] + 1) / total_count
             
             # 转换为字典以便快速查找
-            rank_dict = {row['symbol']: row['normalized_score'] for _, row in temp_df.iterrows()}
+            rank_dict = dict(zip(temp_df['symbol'], temp_df['normalized_score']))
             factor_ranks_dict[factor_col_name] = rank_dict
             # print(f"    因子 {factor_col_name}: {len(factor_values)} 只基金有有效值")
     
@@ -513,7 +467,8 @@ def aggregate_factors(fund_data, screening_factors):
                         total_score += normalized_score * factor_weight
                         valid_factor_count += 1
                 else:
-                    print(f"❌ 警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子")
+                    pass
+                    # print(f"[WARN] 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子")
             
             # 如果有有效因子，则添加到结果中
             if valid_factor_count > 0:
@@ -551,7 +506,7 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
         return score_df
     
     if not post_filter_factors:
-        print("❌ 没有后置过滤因子，跳过后置过滤")
+        # print("[INFO] 没有后置过滤因子，跳过后置过滤")
         return score_df
     
     filtered_symbols = []
@@ -582,15 +537,12 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
             # 预计算排名（降序）
             temp_df = pd.DataFrame(factor_values, columns=['symbol', 'value'])
             temp_df['rank'] = temp_df['value'].rank(ascending=False)
-            rank_dict = {row['symbol']: row['rank'] for _, row in temp_df.iterrows()}
+            rank_dict = dict(zip(temp_df['symbol'], temp_df['rank']))
             factor_ranks_dict[factor_col_name] = rank_dict
             
-            # 预计算百分位数
-            all_values = np.array([val for _, val in factor_values])
-            percentile_dict = {}
-            for symbol, val in factor_values:
-                percentile = (np.sum(all_values < val) / len(all_values)) * 100
-                percentile_dict[symbol] = percentile
+            # 预计算百分位数 (O(n log n), 替代原 O(n²) 逐元素比较)
+            temp_df['percentile'] = (temp_df['value'].rank() - 1) / len(temp_df) * 100
+            percentile_dict = dict(zip(temp_df['symbol'], temp_df['percentile']))
             factor_percentiles_dict[factor_col_name] = percentile_dict
     
     for _, row in score_df.iterrows():
@@ -836,11 +788,16 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
             
             filtered_fund_data = {}
             for symbol, df in fund_data.items():
-                df_filtered = df[df['date'] < date].copy()
+                if isinstance(df.index, pd.DatetimeIndex):
+                    pos = df.index.searchsorted(date, side='left')
+                    df_filtered = df.iloc[:pos].copy() if pos > 0 else df.iloc[:0]
+                else:
+                    df_filtered = df[df['date'] < date].copy()
                 if not df_filtered.empty:
                     filtered_fund_data[symbol] = df_filtered
             
             skip_rebalance = False
+            filtered_selected = pd.DataFrame()
             
             if len(filtered_fund_data) == 0:
                 skip_rebalance = True
@@ -1076,7 +1033,7 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
                 logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
         logger.info(f"  占用资金: {last_rebalance_info['actual_capital_used']:,.2f} | 买入手续费: {last_rebalance_info['buy_fee']:,.2f} | 剩余现金: {last_rebalance_info['idle_cash']:,.2f}")
         logger.info(f"  账户总净值: {last_rebalance_info['current_capital']:,.2f}")
-        logger.info(f"  持仓基金: {', '.join([f['symbol'] for f in last_rebalance_info['selected_funds_list']])}")
+        logger.info(f"  持仓基金: {', '.join([str(f['symbol']) for f in last_rebalance_info['selected_funds_list']])}")
     
     if not capital_df.empty:
         initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 10000

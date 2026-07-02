@@ -102,7 +102,7 @@ def save_results(capital_df, output_path='data/回测结果'):
     
     return filepath
 
-def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
+def select_funds(config, offset_list=None, notifier=None, alarm_mode=False, fund_data=None):
     """
     选择基金主函数（兼容backtest.py的调用接口）
 
@@ -111,11 +111,20 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
     offset_list (list): 调仓起始偏移天数列表，如果为None则使用config.offset_list
     notifier (WeChatNotifier): 企业微信通知器（可选）
     alarm_mode (bool): 是否为告警模式（True:只记录最新调仓, False:记录所有历史调仓）
+    fund_data (dict): 预加载的基金数据字典（可选，传入时避免重复 HDF5 加载）
 
     Returns:
     dict: 包含资金增长率、持仓信息和基准数据的字典
     """
     print("🌀 开始基金轮动策略回测...")
+
+    # 修复 P2-1: fund_data 为 None 时只加载一次并贯穿全流程，
+    # 避免 calculate_capital_growth 与 holdings 构建各自 load_from_hdf 造成双重加载
+    # （两次加载间缓存若被改写会导致资金曲线与持仓数据不一致）。
+    if fund_data is None:
+        fund_path = config.data_config.get('fund_path')
+        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+        fund_data = load_from_hdf(fund_data_file)
 
     benchmark_data1, benchmark_data2 = load_benchmark_data(config)
 
@@ -139,7 +148,7 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
         last_rebalance_info = None
         
         if len(offset_list) == 1:
-            capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier, alarm_mode=alarm_mode)
+            capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier, alarm_mode=alarm_mode, fund_data=fund_data)
         else:
             capital_df_list = []
             for offset in offset_list:
@@ -147,7 +156,7 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
                 print(f"开始处理Offset {offset}")
                 print(f"{'='*80}")
                 
-                capital_df_offset, offset_last_rebalance = calculate_capital_growth(config, offset=offset, notifier=notifier, alarm_mode=alarm_mode)
+                capital_df_offset, offset_last_rebalance = calculate_capital_growth(config, offset=offset, notifier=notifier, alarm_mode=alarm_mode, fund_data=fund_data)
                 capital_df_offset['offset'] = offset
                 capital_df_list.append(capital_df_offset)
                 
@@ -209,9 +218,10 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False):
     # 构建持仓DataFrame
     holdings_df = pd.DataFrame()
     if not capital_df.empty and 'holdings' in capital_df.columns:
-        fund_path = config.data_config.get('fund_path')
-        fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-        fund_data = load_from_hdf(fund_data_file)
+        if fund_data is None:
+            fund_path = config.data_config.get('fund_path')
+            fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+            fund_data = load_from_hdf(fund_data_file)
 
         holdings_list = []
         for idx, row in capital_df.iterrows():

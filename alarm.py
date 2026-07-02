@@ -90,10 +90,13 @@ def run_alarm(config_module, config_name):
         fund_data = prepare_data(config_module)
 
         print('步骤3: 计算因子...')
-        fund_data_with_factors = calc_factors(config_module)
+        fund_data = calc_factors(config_module, fund_data=fund_data)
+        if not fund_data:
+            print("❌ calc_factors 返回空数据，跳过此策略")
+            return False
 
         print('步骤4: 选基并计算资金曲线...')
-        selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True)
+        selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True, fund_data=fund_data)
 
         if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
             capital_growth = selection_results["capital_growth"]
@@ -117,7 +120,8 @@ def run_alarm(config_module, config_name):
                 selection_results=selection_results,
                 config=config_module,
                 capital_growth=capital_growth,
-                holdings_df=holdings_df
+                holdings_df=holdings_df,
+                fund_data=fund_data,
             )
             print("通知发送完成")
         else:
@@ -185,13 +189,16 @@ def run_all_alarms():
             notifier = WeChatNotifier(webhook_url)
 
             print("\n步骤2: 准备数据...")
-            prepare_data(config_module)
+            fund_data = prepare_data(config_module)
 
             print("步骤3: 计算因子...")
-            calc_factors(config_module)
+            fund_data = calc_factors(config_module, fund_data=fund_data)
+            if not fund_data:
+                print("❌ calc_factors 返回空数据，跳过此策略")
+                continue
 
             print("步骤4: 选基并计算资金曲线...")
-            selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True)
+            selection_results = select_funds(config_module, notifier=notifier, alarm_mode=True, fund_data=fund_data)
 
             if selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None:
                 capital_growth = selection_results["capital_growth"]
@@ -213,7 +220,8 @@ def run_all_alarms():
                     selection_results=selection_results,
                     config=config_module,
                     capital_growth=capital_growth,
-                    holdings_df=holdings_df
+                    holdings_df=holdings_df,
+                    fund_data=fund_data,
                 )
                 print("通知发送完成")
             else:

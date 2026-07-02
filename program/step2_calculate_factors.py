@@ -163,7 +163,7 @@ def save_to_hdf(data, file_path):
         with pd.HDFStore(file_path, mode='w', complevel=9, complib='blosc') as store:
             for symbol, df in data.items():
                 df_optimized = df.copy()
-                
+
                 for col in df_optimized.columns:
                     if df_optimized[col].dtype == 'float64':
                         if df_optimized[col].isna().all():
@@ -178,8 +178,8 @@ def save_to_hdf(data, file_path):
                         max_val = df_optimized[col].max()
                         if min_val >= -2147483648 and max_val <= 2147483647:
                             df_optimized[col] = df_optimized[col].astype('int32')
-                
-                store.put(symbol, df_optimized, format='table')
+
+                store.put(str(symbol), df_optimized, format='table')
         
         print(f"✅ 因子数据已保存到 {file_path}")
     except Exception as e:
@@ -187,19 +187,22 @@ def save_to_hdf(data, file_path):
         import traceback
         traceback.print_exc()
 
-def calc_factors(config_module):
+def calc_factors(config_module, fund_data=None):
     """
     因子计算主函数（适配选股逻辑模式）
 
     Parameters:
     config_module: 配置信息模块
+    fund_data (dict): 预加载的基金数据字典（可选，传入时跳过 market_data.h5 加载）
 
     Returns:
     dict: 添加了因子值的基金数据字典
     """
     fund_path = config_module.data_config.get('fund_path')
-    market_data_file = os.path.join(fund_path, 'cache', 'market_data.h5')
-    fund_data = load_from_hdf(market_data_file)
+
+    if fund_data is None:
+        market_data_file = os.path.join(fund_path, 'cache', 'market_data.h5')
+        fund_data = load_from_hdf(market_data_file)
 
     if not fund_data:
         print("❌ 未能加载基金数据，无法进行因子计算")
@@ -236,5 +239,19 @@ def calc_factors(config_module):
 
     cache_file_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
     save_to_hdf(fund_data, cache_file_path)
+
+    # 修复 P0-3: 写入缓存 meta，供下游工具（tool4 等）校验新鲜度。
+    # 记录 market_data.h5 mtime + factor_config 指纹；任一变更即触发下游重建。
+    try:
+        from program.utils.cache_kit import write_hdf_cache_meta, compute_config_fingerprint
+        market_data_file = os.path.join(fund_path, 'cache', 'market_data.h5')
+        config_fp = compute_config_fingerprint({
+            'pre_filter_factors': pre_filter_factors,
+            'screening_factors': screening_factors,
+            'post_filter_factors': post_filter_factors,
+        })
+        write_hdf_cache_meta(cache_file_path, market_data_file, config_fp)
+    except Exception as e:
+        print(f"⚠️ 写入缓存 meta 失败（不影响主流程）: {e}")
 
     return fund_data

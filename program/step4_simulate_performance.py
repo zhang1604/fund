@@ -8,6 +8,10 @@
 
 为保持向后兼容, 本文件继续 re-export 所有原符号, 旧 import 路径仍可用.
 """
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from program.utils.evaluator import (
     monthly_return,

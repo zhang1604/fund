@@ -110,6 +110,23 @@ def _remove_factor_column(fund_data, factor_col_name):
             fund_data[symbol] = fund_data[symbol].drop(columns=[factor_col_name])
 
 
+class _ScopedFactorConfig:
+    """临时覆盖 factor_config 的配置包装器（修复 P1-2）。
+
+    仅 factor_config 使用传入的副本，其余属性透传到 base_config。
+    这样 evaluate_single_factor 不再原地修改全局 config，即使崩溃
+    也不会污染下一次 prepare_data / calc_factors 的因子列表。
+    """
+
+    def __init__(self, base_config, factor_config_override):
+        # 用 object.__setattr__ 避免触发自定义 __setattr__（此处未定义，安全）
+        self._base = base_config
+        self.factor_config = factor_config_override
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+
 class SimpleFactorOptimizer:
     """
     简化的因子参数优化器
@@ -208,41 +225,49 @@ class SimpleFactorOptimizer:
         """
         logger.info(f"评估因子: {factor_name}, 参数: {factor_param}")
 
-        # 使用 deepcopy 保存原始配置（修复问题 1.3: 浅拷贝可能交叉污染）
-        original_screening = copy.deepcopy(self.config.factor_config.get('screening_factors', []))
-        original_pre_filter = copy.deepcopy(self.config.factor_config.get('pre_filter_factors', []))
-        original_post_filter = copy.deepcopy(self.config.factor_config.get('post_filter_factors', []))
+        # 修复 P1-2: 不再原地修改全局 self.config.factor_config。
+        # 改为构建独立的 trial_factor_config 并通过 _ScopedFactorConfig 透传，
+        # 即使崩溃也不会污染全局 config（避免下一次 prepare_data/calc_factors 用错因子）。
+        base_fc = self.config.factor_config
+        trial_screening = copy.deepcopy(base_fc.get('screening_factors', []))
+        trial_pre_filter = copy.deepcopy(base_fc.get('pre_filter_factors', []))
+        trial_post_filter = copy.deepcopy(base_fc.get('post_filter_factors', []))
 
         factor_col_name = None
 
         try:
-            # 根据因子类型修改配置
+            # 构建本 trial 的因子配置（仅作用于局部副本，不碰全局）
             if self.factor_type == 'screening':
-                self.config.factor_config['screening_factors'] = original_screening + [
+                trial_screening = trial_screening + [
                     (factor_name, self.ascending, factor_param, 1.0)
                 ]
             elif self.factor_type == 'pre_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("前置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                self.config.factor_config['pre_filter_factors'] = original_pre_filter + [
+                trial_pre_filter = trial_pre_filter + [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
             elif self.factor_type == 'post_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("后置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                self.config.factor_config['post_filter_factors'] = original_post_filter + [
+                trial_post_filter = trial_post_filter + [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
 
             # 增量计算因子列（纯内存，无磁盘 I/O）
             factor_col_name = _compute_factor_incremental(fund_data, factor_name, factor_param)
 
-            # 直接调用 calculate_capital_growth，传入内存中的 fund_data
+            # 直接调用 calculate_capital_growth，传入内存中的 fund_data + 局部 config
             # 绕过 select_funds，避免冗余 HDF 读取 + 冗余输出
+            trial_config = _ScopedFactorConfig(self.config, {
+                'screening_factors': trial_screening,
+                'pre_filter_factors': trial_pre_filter,
+                'post_filter_factors': trial_post_filter,
+            })
             offset = getattr(self.config, 'offset_list', [0])
             offset_val = offset[0] if isinstance(offset, list) and offset else 0
             capital_df, _ = calculate_capital_growth(
-                self.config,
+                trial_config,
                 offset=offset_val,
                 fund_data=fund_data,
                 verbose=False,
@@ -277,14 +302,9 @@ class SimpleFactorOptimizer:
             return None
 
         finally:
-            # 清理增量因子列
+            # 清理增量因子列（全局 config 无需恢复——从未被修改）
             if factor_col_name:
                 _remove_factor_column(fund_data, factor_col_name)
-
-            # 恢复原始配置
-            self.config.factor_config['screening_factors'] = original_screening
-            self.config.factor_config['pre_filter_factors'] = original_pre_filter
-            self.config.factor_config['post_filter_factors'] = original_post_filter
 
     def search_factor_params(self, factor_name, param_values, fund_data=None,
                              filter_rule=None, keep_condition=None):

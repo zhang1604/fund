@@ -10,6 +10,8 @@ import matplotlib
 import os
 import sys
 import logging
+import shutil
+import copy
 from datetime import datetime
 from pathlib import Path
 import warnings
@@ -137,6 +139,9 @@ class ParameterOptimizer:
         self._capital_curves = {}  # 独立存储 capital_curve，绘图后释放（修复 2.1/2.3）
         self._next_curve_id = 0
         self.fund_data = None
+        # 修复 P1-3: HDF 缓存备份路径（load_fund_data 会覆盖主缓存，结束后恢复）
+        self._cache_file = None
+        self._cache_backup = None
         # 修复 4.4: 不在 __init__ 强制加载，改为延迟加载或复用传入的数据
         if fund_data is not None:
             self.fund_data = fund_data
@@ -150,9 +155,17 @@ class ParameterOptimizer:
 
         修复 1.2: 调用 prepare_data + calc_factors 确保缓存与当前 config.py 一致
         修复 1.1/2.2: 加载后由 run_backtest 通过 fund_data 参数复用，避免重复磁盘 I/O
+        修复 P1-3: 覆盖主缓存前先备份，结束后通过 restore_cache() 恢复，防止中断污染
         """
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+
+        # 修复 P1-3: 备份主缓存，防止 calc_factors 覆盖后中断导致下游污染
+        self._cache_file = fund_data_file
+        self._cache_backup = fund_data_file + '.tool3_backup'
+        if os.path.exists(fund_data_file):
+            shutil.copy2(fund_data_file, self._cache_backup)
+            logger.info(f"已备份 HDF 缓存 → {self._cache_backup}")
 
         # 修复 1.2: 确保缓存与当前 config 一致
         logger.info("验证并准备数据缓存（确保与当前 config 一致）...")
@@ -162,6 +175,18 @@ class ParameterOptimizer:
         logger.info(f"加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
         logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
+
+    def restore_cache(self):
+        """修复 P1-3: 优化结束后恢复原始 HDF 缓存文件，防止迭代过程污染下游工具"""
+        if self._cache_backup and os.path.exists(self._cache_backup):
+            shutil.copy2(self._cache_backup, self._cache_file)
+            os.remove(self._cache_backup)
+            logger.info("已恢复原始 HDF 缓存文件")
+        elif self._cache_file and os.path.exists(self._cache_file):
+            # 没有备份但缓存已被污染 → 用原始 config 重新计算
+            logger.info("未找到备份，重新计算原始 HDF 缓存...")
+            calc_factors(self.base_config)
+            logger.info("原始 HDF 缓存已恢复")
     
     def _create_temp_config(self):
         """
@@ -181,11 +206,10 @@ class ParameterOptimizer:
         temp_config.reallocate_funds = self.base_config.reallocate_funds
         temp_config.offset_list = self.base_config.offset_list.copy() if hasattr(self.base_config, 'offset_list') else [0]
         # 修复 1.4: deepcopy 防止因子元组列表交叉污染
-        import copy as _copy
         temp_config.factor_config = {
-            'screening_factors': _copy.deepcopy(self.base_config.factor_config.get('screening_factors', [])),
-            'pre_filter_factors': _copy.deepcopy(self.base_config.factor_config.get('pre_filter_factors', [])),
-            'post_filter_factors': _copy.deepcopy(self.base_config.factor_config.get('post_filter_factors', [])),
+            'screening_factors': copy.deepcopy(self.base_config.factor_config.get('screening_factors', [])),
+            'pre_filter_factors': copy.deepcopy(self.base_config.factor_config.get('pre_filter_factors', [])),
+            'post_filter_factors': copy.deepcopy(self.base_config.factor_config.get('post_filter_factors', [])),
         }
         temp_config.initial_usdt = self.base_config.initial_usdt
         temp_config.spot_c_rate = self.base_config.spot_c_rate
@@ -1324,58 +1348,62 @@ def main(config_module=None):
     # 创建优化器
     optimizer = ParameterOptimizer(config_module)
 
-    # 1. 优化持仓周期
-    if OPT_HOLDING_PERIOD:
-        optimizer.optimize_holding_period(HOLDING_PERIOD_RANGE)
+    try:
+        # 1. 优化持仓周期
+        if OPT_HOLDING_PERIOD:
+            optimizer.optimize_holding_period(HOLDING_PERIOD_RANGE)
 
-    # 2. 优化最大持仓数量
-    if OPT_MAX_HOLDING_COUNT:
-        optimizer.optimize_max_holding_count(MAX_HOLDING_COUNT_RANGE)
+        # 2. 优化最大持仓数量
+        if OPT_MAX_HOLDING_COUNT:
+            optimizer.optimize_max_holding_count(MAX_HOLDING_COUNT_RANGE)
 
-    # 3. 优化资金重新分配
-    if OPT_REALLOCATE_FUNDS:
-        optimizer.optimize_reallocate_funds()
+        # 3. 优化资金重新分配
+        if OPT_REALLOCATE_FUNDS:
+            optimizer.optimize_reallocate_funds()
 
-    # 4. 优化偏移天数
-    if OPT_OFFSET_LIST:
-        optimizer.optimize_offset_list(OFFSET_RANGE)
+        # 4. 优化偏移天数
+        if OPT_OFFSET_LIST:
+            optimizer.optimize_offset_list(OFFSET_RANGE)
 
-    # 5. 优化前置过滤因子
-    if OPT_PRE_FILTER:
-        optimizer.optimize_pre_filter_factor(
-            factor_name=PRE_FILTER_CONFIG['factor_name'],
-            param_range=PRE_FILTER_CONFIG['param_range'],
-            rule_range=PRE_FILTER_CONFIG['rule_range'],
-            keep_condition_range=PRE_FILTER_CONFIG['keep_condition_range']
-        )
+        # 5. 优化前置过滤因子
+        if OPT_PRE_FILTER:
+            optimizer.optimize_pre_filter_factor(
+                factor_name=PRE_FILTER_CONFIG['factor_name'],
+                param_range=PRE_FILTER_CONFIG['param_range'],
+                rule_range=PRE_FILTER_CONFIG['rule_range'],
+                keep_condition_range=PRE_FILTER_CONFIG['keep_condition_range']
+            )
 
-    # 6. 优化筛选因子
-    if OPT_SCREENING_FACTOR:
-        optimizer.optimize_screening_factor(
-            factor_name=SCREENING_FACTOR_CONFIG['factor_name'],
-            param_range=SCREENING_FACTOR_CONFIG['param_range'],
-            weight_range=SCREENING_FACTOR_CONFIG['weight_range']
-        )
+        # 6. 优化筛选因子
+        if OPT_SCREENING_FACTOR:
+            optimizer.optimize_screening_factor(
+                factor_name=SCREENING_FACTOR_CONFIG['factor_name'],
+                param_range=SCREENING_FACTOR_CONFIG['param_range'],
+                weight_range=SCREENING_FACTOR_CONFIG['weight_range']
+            )
 
-    # 7. 优化后置过滤因子
-    if OPT_POST_FILTER:
-        optimizer.optimize_post_filter_factor(
-            factor_name=POST_FILTER_CONFIG['factor_name'],
-            param_range=POST_FILTER_CONFIG['param_range'],
-            rule_range=POST_FILTER_CONFIG['rule_range'],
-            keep_condition_range=POST_FILTER_CONFIG['keep_condition_range']
-        )
-    
-    # 保存结果
-    logger.info("" + "="*80)
-    logger.info("保存优化结果")
-    logger.info("="*80)
-    optimizer.save_results_to_csv()
-    optimizer.generate_report()
-    
-    logger.info("" + "="*80)
-    logger.info("参数优化完成")
-    logger.info("="*80)
+        # 7. 优化后置过滤因子
+        if OPT_POST_FILTER:
+            optimizer.optimize_post_filter_factor(
+                factor_name=POST_FILTER_CONFIG['factor_name'],
+                param_range=POST_FILTER_CONFIG['param_range'],
+                rule_range=POST_FILTER_CONFIG['rule_range'],
+                keep_condition_range=POST_FILTER_CONFIG['keep_condition_range']
+            )
+
+        # 保存结果
+        logger.info("" + "="*80)
+        logger.info("保存优化结果")
+        logger.info("="*80)
+        optimizer.save_results_to_csv()
+        optimizer.generate_report()
+
+        logger.info("" + "="*80)
+        logger.info("参数优化完成")
+        logger.info("="*80)
+    finally:
+        # 修复 P1-3: 无论正常结束还是中断/异常，都恢复原始 HDF 缓存
+        optimizer.restore_cache()
 
 
 if __name__ == '__main__':

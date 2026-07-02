@@ -1,17 +1,32 @@
+# =====================================================================
+# 基金轮动项目 - Python 依赖
+# =====================================================================
+# 安装: pip install -r requirements.txt
+# Python >= 3.9
+# =====================================================================
+
+# ---------- 核心: 回测 / 数据 / 通知 ----------
 pandas>=1.5.0
-python-dotenv>=1.0.0
 numpy>=1.21.0
-akshare>=1.10.0
-mootdx>=0.5.0
-requests>=2.28.0
-openpyxl>=3.0.0
+python-dotenv>=1.0.0          # config_base 加载 .env
+
+# 行情数据获取
+akshare>=1.10.0              # 同花顺/东财公开数据
+mootdx>=0.5.0                # 通达信行情
+
+# 通知 / 进度 / 调度
+requests>=2.28.0             # 企业微信 Webhook
 tqdm>=4.64.0
-schedule>=1.1.0
-TA-Lib>=0.4.25
-matplotlib>=3.5.0
-seaborn>=0.12.0
-scipy>=1.7.0
-tables>=3.7.0
-scikit-learn>=1.0.0
-optuna>=3.0.0
-plotly>=5.0.0
+schedule>=1.1.0              # alarm.py 定时任务
+
+# 存储 / 报告
+openpyxl>=3.0.0             # Excel 报告
+tables>=3.7.0               # pandas HDFStore 的 PyTables 后端 (HDF5 缓存)
+matplotlib>=3.5.0           # 静态图
+plotly>=5.0.0               # 交互式资金曲线 / Optuna 可视化
+
+# ---------- 工具脚本 (tools/) 可选依赖 ----------
+# 仅在运行 tools/tool1_factor_analysis.py / tool4_bayesian_optimizer.py 时需要
+scipy>=1.7.0                # tool1: 因子 IC 显著性检验
+seaborn>=0.12.0             # tool1: 相关性热力图
+optuna>=3.0.0               # tool4: 贝叶斯超参优化

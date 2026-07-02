@@ -31,9 +31,16 @@ warnings.filterwarnings('ignore')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
-from program.step2_calculate_factors import factor_calculation, pre_filter, post_filtering, daily_change
+from program.step1_prepare_data import prepare_data
+from program.step2_calculate_factors import calc_factors, factor_calculation, pre_filter, post_filtering, daily_change
 from program.step3_select_fund import load_from_hdf, calculate_capital_growth
 from program.step4_simulate_performance import evaluate_strategy_detailed
+from program.utils.cache_kit import (
+    is_hdf_cache_stale,
+    write_hdf_cache_meta,
+    compute_config_fingerprint,
+    invalidate_hdf_cache,
+)
 
 try:
     import optuna
@@ -68,7 +75,7 @@ PROGRAM_NAME = 'bayesian_test'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 500  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 10  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
 # ====================================================================================================
 # 搜索空间配置
@@ -205,77 +212,77 @@ def _build_sf_combinations():
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
-    'ER': (5, 50, 5),
-    'PctChange': (5, 60, 5),
-    'PctChangeMax': (5, 60, 5),
-    'MaSlope': (10, 60, 5),
-    'MACDDif': (5, 40, 5),
-    'AO': (5, 30, 5),
-    'Rsi': (5, 30, 5),
-    'Cmo': (10, 30, 5),
-    'Ichimoku': (20, 60, 5),
-    'TMV': (10, 40, 5),
-    'Trend_score': (10, 60, 5),
-    'Trend_score2': (10, 60, 5),
-    'Ema7Slope': (5, 30, 5),
-    '9_SharpeMomentum': (5, 30, 5),
-    'GainLossRatio': (5, 30, 5),
-    'Alpha101': (10, 40, 5),
-    'BOP': (10, 30, 5),
-    'MarketVolumeGrowth': (5, 30, 5),
-    'SVWapBias': (10, 40, 5),
-    'VWapBias_Optimized': (10, 40, 5),
-    'roc': (5, 30, 5),
-    '多头止盈': (5, 30, 5),
+    # 'ER': (5, 50, 5),
+    # 'PctChange': (5, 60, 5),
+    # 'PctChangeMax': (5, 60, 5),
+    # 'MaSlope': (10, 60, 5),
+    # 'MACDDif': (5, 40, 5),
+    # 'AO': (5, 30, 5),
+    # 'Rsi': (5, 30, 5),
+    # 'Cmo': (10, 30, 5),
+    # 'Ichimoku': (20, 60, 5),
+    # 'TMV': (10, 40, 5),
+    # 'Trend_score': (10, 60, 5),
+    # 'Trend_score2': (10, 60, 5),
+    # 'Ema7Slope': (5, 30, 5),
+    # '9_SharpeMomentum': (5, 30, 5),
+    # 'GainLossRatio': (5, 30, 5),
+    # 'Alpha101': (10, 40, 5),
+    # 'BOP': (10, 30, 5),
+    # 'MarketVolumeGrowth': (5, 30, 5),
+    # 'SVWapBias': (10, 40, 5),
+    # 'VWapBias_Optimized': (10, 40, 5),
+    # 'roc': (5, 30, 5),
+    # '多头止盈': (5, 30, 5),
 
-    # === 超买超卖类 ===
-    'KdjJ': (5, 30, 5),
-    'Cci': (10, 40, 5),
-    'Cci_EMA': (10, 40, 5),
-    'CciBiasDiff': (10, 40, 5),
-    'CciBiasRatio': (10, 40, 5),
-    'Z-CCI_EMA': (10, 40, 5),
-    'BearishComposite': (10, 40, 5),
-    'BearishCompositeSingle': (10, 40, 5),
-    'Dmom': (10, 40, 5),
-    'Hdd': (10, 40, 5),
-    'Kdj': (5, 30, 5),
+    # # === 超买超卖类 ===
+    # 'KdjJ': (5, 30, 5),
+    # 'Cci': (10, 40, 5),
+    # 'Cci_EMA': (10, 40, 5),
+    # 'CciBiasDiff': (10, 40, 5),
+    # 'CciBiasRatio': (10, 40, 5),
+    # 'Z-CCI_EMA': (10, 40, 5),
+    # 'BearishComposite': (10, 40, 5),
+    # 'BearishCompositeSingle': (10, 40, 5),
+    # 'Dmom': (10, 40, 5),
+    # 'Hdd': (10, 40, 5),
+    # 'Kdj': (5, 30, 5),
 
-    # === 趋势强度/波动类 ===
-    'ADX': (10, 40, 5),
-    'AdxPlus': (10, 40, 5),
-    'AdxVolWaves': (10, 40, 5),
-    'ATR': (10, 40, 5),
-    'AtrCloseRatio': (10, 40, 5),
-    'NATR_Pct': (10, 40, 5),
-    'Boll': (10, 40, 5),
-    'Bolling_v1': (10, 40, 5),
-    'BOLL_Width': (10, 40, 5),
-    'Bias': (10, 40, 5),
-    'BiasSma': (10, 40, 5),
+    # # === 趋势强度/波动类 ===
+    # 'ADX': (10, 40, 5),
+    # 'AdxPlus': (10, 40, 5),
+    # 'AdxVolWaves': (10, 40, 5),
+    # 'ATR': (10, 40, 5),
+    # 'AtrCloseRatio': (10, 40, 5),
+    # 'NATR_Pct': (10, 40, 5),
+    # 'Boll': (10, 40, 5),
+    # 'Bolling_v1': (10, 40, 5),
+    # 'BOLL_Width': (10, 40, 5),
+    # 'Bias': (10, 40, 5),
+    # 'BiasSma': (10, 40, 5),
 
-    # === 成交量/流动性类 ===
-    'Amv': (10, 40, 5),
-    'QuoteVolumeMeanQ': (10, 40, 5),
-    'VolumeUP': (10, 40, 5),
-    'Volume_RS': (10, 40, 5),
-    'UpRatio': (10, 40, 5),
-    'UpTimeRatio': (10, 40, 5),
-    'UpVolRatio': (10, 40, 5),
-    'TurnoverRate': (10, 40, 5),
-    'BreakoutPct': (10, 40, 5),
+    # # === 成交量/流动性类 ===
+    # 'Amv': (10, 40, 5),
+    # 'QuoteVolumeMeanQ': (10, 40, 5),
+    # 'VolumeUP': (10, 40, 5),
+    # 'Volume_RS': (10, 40, 5),
+    # 'UpRatio': (10, 40, 5),
+    # 'UpTimeRatio': (10, 40, 5),
+    # 'UpVolRatio': (10, 40, 5),
+    # 'TurnoverRate': (10, 40, 5),
+    # 'BreakoutPct': (10, 40, 5),
 
-    # === 辅助/复合类 ===
-    'MAAMT': (10, 60, 5),
-    'MA_Alignment': (10, 60, 5),
-    'NatGator': (10, 40, 5),
-    'PctMax': (10, 40, 5),
-    'PSY': (10, 40, 5),
-    'Rejection_Max': (5, 30, 5),
-    'VAB_Peak': (5, 30, 5),
-    'MaxDrawdown': (10, 40, 5),
-    'Drawdown': (10, 40, 5),
-    'ResidualVolatility': (10, 40, 5),
+    # # === 辅助/复合类 ===
+    # 'MAAMT': (10, 60, 5),
+    # 'MA_Alignment': (10, 60, 5),
+    # 'NatGator': (10, 40, 5),
+    # 'PctMax': (10, 40, 5),
+    # 'PSY': (10, 40, 5),
+    # 'Rejection_Max': (5, 30, 5),
+    # 'VAB_Peak': (5, 30, 5),
+    # 'MaxDrawdown': (10, 40, 5),
+    # 'Drawdown': (10, 40, 5),
+    # 'ResidualVolatility': (10, 40, 5),
 
     # === Alpha101 系列 (Alphalens 因子) ===
     'Alpha_001': (10, 61, 10),
@@ -604,6 +611,12 @@ class BayesianOptimizer:
         self._load_fund_data()
 
     def _load_fund_data(self):
+        # 修复 P0-2: 与 tool2/tool3 对齐，先 prepare_data + calc_factors 重建主缓存，
+        # 确保与当前 config.py 的因子配置一致，避免读到缺列的旧缓存。
+        logger.info("验证并准备数据缓存（确保与当前 config 一致）...")
+        prepare_data(self.base_config)
+        calc_factors(self.base_config)
+
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
         logger.info(f"正在加载基金数据: {fund_data_file}")
@@ -618,6 +631,36 @@ class BayesianOptimizer:
 
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
+        main_cache_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+
+        # 修复 P0-1: 贝叶斯缓存新鲜度校验。
+        # 主缓存（fund_data_with_factors.h5）较新或 SCREENING_FACTOR_SPACE 变更时，
+        # 贝叶斯缓存视为过期，强制重新预计算，避免迭代结果与回测结果不一致。
+        sf_fingerprint = compute_config_fingerprint(SCREENING_FACTOR_SPACE)
+
+        if not is_hdf_cache_stale(temp_hdf_path, main_cache_path, sf_fingerprint):
+            logger.info(
+                f"  发现有效贝叶斯缓存 ({os.path.getsize(temp_hdf_path) / 1024 / 1024:.1f} MB)，直接复用"
+            )
+            self.fund_data = load_from_hdf(temp_hdf_path)
+            logger.info(f"  成功加载 {len(self.fund_data)} 只基金的预计算因子数据")
+
+            # 性能优化: 为每只基金设置 date 为 DatetimeIndex（保留 date 列），
+            # 让 calculate_capital_growth 中的调仓日过滤能用 searchsorted (O(log n))
+            for symbol, df in self.fund_data.items():
+                if 'date' in df.columns and not isinstance(df.index, pd.DatetimeIndex):
+                    df = df.copy()
+                    df['date'] = pd.to_datetime(df['date'])
+                    df = df.sort_values('date').set_index('date', drop=False)
+                    self.fund_data[symbol] = df
+            logger.info(f"因子预计算完成（缓存复用），内存保留 {len(self.fund_data)} 只基金数据（已建立 date 索引）")
+            return
+
+        if os.path.exists(temp_hdf_path):
+            logger.info("  贝叶斯缓存已过期（主缓存更新或搜索空间变更），将重新预计算")
+            invalidate_hdf_cache(temp_hdf_path)
+        else:
+            logger.info("  未找到贝叶斯缓存，将从源数据重新预计算因子")
 
         # 构建当前搜索空间所需的全部因子列名
         required_cols = set()
@@ -641,11 +684,6 @@ class BayesianOptimizer:
                 continue
             for param in param_list:
                 required_cols.add(f'{factor_name}_{param}')
-
-        # 每次运行都强制重建缓存，避免源数据或 config 变更后缓存与实际不一致
-        if os.path.exists(temp_hdf_path):
-            logger.info("  删除旧贝叶斯缓存，强制重建")
-            os.remove(temp_hdf_path)
 
         factors_to_calc = []
 
@@ -717,9 +755,17 @@ class BayesianOptimizer:
                 self.fund_data[symbol] = df
 
         self._save_precalculated_factors()
-        # 预计算完成后释放内存（回测将从 HDF 缓存加载，无需保留内存数据）
-        self.fund_data = None
-        logger.info("因子预计算完成，已释放内存")
+
+        # 性能优化: 为每只基金设置 date 为 DatetimeIndex（保留 date 列），
+        # 让 calculate_capital_growth 中的调仓日过滤能用 searchsorted (O(log n)) 替代
+        # df[df['date'] < date] 的 O(n) 全扫描 + 不必要的 .copy()
+        for symbol, df in self.fund_data.items():
+            if 'date' in df.columns and not isinstance(df.index, pd.DatetimeIndex):
+                df = df.copy()
+                df['date'] = pd.to_datetime(df['date'])
+                df = df.sort_values('date').set_index('date', drop=False)
+                self.fund_data[symbol] = df
+        logger.info(f"因子预计算完成，内存保留 {len(self.fund_data)} 只基金数据（已建立 date 索引）")
 
     def _save_precalculated_factors(self):
         """将预计算的因子数据保存到临时HDF文件"""
@@ -736,8 +782,17 @@ class BayesianOptimizer:
             with pd.HDFStore(temp_hdf_path, mode='w', complevel=9, complib='blosc') as store:
                 for symbol, df in self.fund_data.items():
                     df_clean = df.drop(columns=[c for c in future_columns if c in df.columns])
-                    store.put(symbol, df_clean, format='table')
+                    store.put(str(symbol), df_clean, format='table')
             logger.info("预计算因子数据已保存")
+
+            # 修复 P0-3: 写入缓存 meta，供下次 _precalculate_factors 校验新鲜度。
+            # source=主缓存 mtime + fingerprint=SCREENING_FACTOR_SPACE，任一变更即失效。
+            main_cache_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+            write_hdf_cache_meta(
+                temp_hdf_path,
+                main_cache_path,
+                compute_config_fingerprint(SCREENING_FACTOR_SPACE),
+            )
         except Exception as e:
             logger.error(f"保存预计算因子数据失败: {e}")
 
@@ -755,12 +810,10 @@ class BayesianOptimizer:
 
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         tc.fund_path = fund_path
-        temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
-        if os.path.exists(temp_hdf_path):
-            tc.fund_path = fund_path
-            tc.data_config = {'fund_path': fund_path, 'use_bayesian_cache': True}
-        else:
-            tc.data_config = getattr(self.base_config, 'data_config', {'fund_path': fund_path})
+        # 修复 P2-2: 删除 use_bayesian_cache 死代码。
+        # _run_single_backtest 永远传 fund_data=slim_fund_data，calculate_capital_growth
+        # 的 fund_data is None 分支不会走到，use_bayesian_cache flag 永不被读取。
+        tc.data_config = getattr(self.base_config, 'data_config', {'fund_path': fund_path})
 
         tc.backtest_time_config = getattr(self.base_config, 'backtest_time_config', {})
         tc.min_shares = getattr(self.base_config, 'min_shares', 100)
@@ -784,11 +837,39 @@ class BayesianOptimizer:
         temp_config = self._create_temp_config(trial_params)
         offset = trial_params.get('offset', 0)
 
+        # === 性能优化: 列裁剪 ===
+        # 贝叶斯缓存每只基金含 ~1120 个因子列，但单个 trial 只需 5-8 列。
+        # 裁剪后避免调仓热循环中每次 .copy() 复制 1120 列的开销。
+        needed_cols = {'date', 'close'}
+
+        for factor_info in trial_params.get('screening_factors', []):
+            fn, _, fp, _ = factor_info
+            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+
+        for factor_info in trial_params.get('pre_filter_factors', []):
+            fn, fp, _, _ = factor_info
+            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+
+        for factor_info in trial_params.get('post_filter_factors', []):
+            fn, fp, _, _ = factor_info
+            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+
+        if self.fund_data:
+            sample_df = next(iter(self.fund_data.values()))
+            if 'name' in sample_df.columns:
+                needed_cols.add('name')
+
+        slim_fund_data = {}
+        for symbol, df in self.fund_data.items():
+            available = [c for c in needed_cols if c in df.columns]
+            if available:
+                slim_fund_data[symbol] = df[available]
+
         try:
             capital_result = calculate_capital_growth(
                 temp_config, offset=offset,
-                fund_data=None,   # 从 HDF 缓存加载（预计算已保存）
-                verbose=False,    # 优化器批量调用时静默运行
+                fund_data=slim_fund_data,  # 裁剪后的数据，大幅减少 .copy() 开销
+                verbose=False,
             )
             capital_df = capital_result[0] if isinstance(capital_result, tuple) else capital_result
 
@@ -927,6 +1008,16 @@ class BayesianOptimizer:
         Returns:
             str: 'resume' / 'restart' / 'abort'
         """
+        # 非交互式环境（stdin 不是 TTY 或 BAYESIAN_FORCE_RESTART=1）自动选择继续优化
+        # 避免后台运行时卡死在 input()
+        import sys as _sys
+        if not _sys.stdin.isatty() or os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
+            logger.info(
+                f"检测到非交互式环境，自动选择继续优化 "
+                f"(已完成 {completed} trials, 剩余 {remaining} trials)"
+            )
+            return 'resume'
+
         print("\n" + "=" * 80)
         print(f"检测到断点续传数据: {db_path}")
         print(f"  已完成: {completed} trials")
@@ -1011,15 +1102,30 @@ class BayesianOptimizer:
             self.trial_results.append(result)
 
             # 将回测指标存入 trial.user_attrs，断点续传时可从 SQLite 恢复
+            # 注意: numpy float32/int64 不能被 json.dumps 序列化，必须转 Python 原生类型
+            def _to_native(v):
+                if isinstance(v, (np.floating, np.integer)):
+                    return v.item()
+                if isinstance(v, np.ndarray):
+                    return v.tolist()
+                return v
+
+            def _to_native_params(p):
+                if isinstance(p, dict):
+                    return {k: _to_native_params(v) for k, v in p.items()}
+                if isinstance(p, (list, tuple)):
+                    return [_to_native_params(x) for x in p]
+                return _to_native(p)
+
             trial.set_user_attr('backtest_result', {
-                'cumulative_net_value': result['cumulative_net_value'],
-                'annual_return': result['annual_return'],
-                'max_drawdown': result['max_drawdown'],
-                'sharpe_ratio': result['sharpe_ratio'],
-                'win_rate': result['win_rate'],
-                'profit_loss_ratio': result['profit_loss_ratio'],
-                'score': result['score'],
-                'params': result.get('params', {}),
+                'cumulative_net_value': _to_native(result['cumulative_net_value']),
+                'annual_return': _to_native(result['annual_return']),
+                'max_drawdown': _to_native(result['max_drawdown']),
+                'sharpe_ratio': _to_native(result['sharpe_ratio']),
+                'win_rate': _to_native(result['win_rate']),
+                'profit_loss_ratio': _to_native(result['profit_loss_ratio']),
+                'score': _to_native(result['score']),
+                'params': _to_native_params(result.get('params', {})),
             })
 
             target_value = result.get(OPTIMIZATION_TARGET, 0)
@@ -1073,6 +1179,13 @@ class BayesianOptimizer:
         # SQLite 持久化存储，支持断点续传
         db_path = os.path.join(OUTPUT_DIR, 'bayesian_study.db')
         storage = f'sqlite:///{db_path}'
+
+        # 环境变量 BAYESIAN_FORCE_RESTART=1 时强制删除旧 DB，全新运行
+        # 用于非交互式环境（后台任务、CI）避免卡在 input() 提示
+        if os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
+            if os.path.exists(db_path):
+                logger.info(f"强制重启模式：删除旧 DB: {db_path}")
+                os.remove(db_path)
 
         # 尝试加载已有 study（断点续传）
         try:
@@ -1131,8 +1244,20 @@ class BayesianOptimizer:
                 load_if_exists=True,
             )
             logger.info(f"[新 Study] SQLite 存储: {db_path}")
+        except KeyError:
+            # 首次运行：库里没有该 study，创建一个新的
+            study = optuna.create_study(
+                direction=OPTIMIZATION_DIRECTION,
+                sampler=sampler,
+                study_name='fund_rotation_bayesian',
+                storage=storage,
+                load_if_exists=True,
+            )
+            logger.info(f"[新 Study] SQLite 存储: {db_path}")
 
-        study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS, show_progress_bar=True)
+        # catch=(Exception,): 单个 trial 失败时记录为 failed 而非终止整个优化
+        study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS,
+                       show_progress_bar=True, catch=(Exception,))
 
         self.study = study
 

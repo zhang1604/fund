@@ -22,20 +22,16 @@ from program.step3_select_fund import select_funds
 from program.step4_simulate_performance import evaluate_strategy_detailed, save_backtest_results_to_excel
 from program.utils.wechat_notifier import WeChatNotifier
 
-# 修复 P0-03: 跨平台目录准备
-# 旧实现硬编码 `D:\TraeCode\基金轮动\data\...` 4 个目录，Linux 部署必然崩溃。
-# 改为基于 __file__ 的相对路径，Windows / macOS / Linux 全平台通用。
+# 修复 P0-03 / P2-3: 跨平台目录准备。
+# 仅创建回测自身输出目录，与 config.output_path / plotly_chart / report_excel 一致。
+# tool1/2/3/4 的输出目录（参数搜索结果/参数调优结果/因子分析结果）由各工具自行 mkdir，
+# 不再在此预创建空英文目录，避免与实际写入路径不一致造成误导。
 BASE_DIR = Path(__file__).parent.resolve()
 DATA_DIR = BASE_DIR / 'data'
-# 修复 P2-06: 目录名改为英文 (LANG=en_US.UTF-8 / 不同 locale 协作时不再乱码)
-DIR_NAMES = (
-    'backtest_results',     # 原 '回测结果'
-    'param_search',         # 原 '参数搜索结果'
-    'param_optimization',   # 原 '参数调优结果'
-    'factor_analysis',      # 原 '因子分析结果'
-)
-for sub in DIR_NAMES:
-    (DATA_DIR / sub).mkdir(parents=True, exist_ok=True)
+_output = getattr(config, 'output_path', 'data/回测结果')
+_output_p = Path(_output)
+OUTPUT_DIR = _output_p if _output_p.is_absolute() else (BASE_DIR / _output)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # 修复 P2-03: 提供 logger, 默认仅打 INFO; --verbose 切换为 DEBUG
 logger = logging.getLogger('fund_rotation.backtest')
@@ -75,11 +71,14 @@ def run_backtest(verbose: bool = False, open_html: bool = True) -> int:
 
     # 2. 因子计算
     _vprint(verbose, '\n[2/4] 因子计算...')
-    fund_data_with_factors = calc_factors(config)
+    fund_data = calc_factors(config, fund_data=fund_data)
+    if not fund_data:
+        print("\n❌ calc_factors 返回空数据，请检查因子配置或数据源")
+        return 1
 
     # 3. 选基 + 资金曲线
     _vprint(verbose, '\n[3/4] 选基与资金曲线...')
-    selection_results = select_funds(config, notifier=notifier)
+    selection_results = select_funds(config, notifier=notifier, fund_data=fund_data)
     if not (selection_results and "capital_growth" in selection_results and selection_results["capital_growth"] is not None):
         print("\n❌ 未能获取资金曲线数据，无法进行策略评价")
         return 1
@@ -155,7 +154,7 @@ def run_backtest(verbose: bool = False, open_html: bool = True) -> int:
     last_rebalance_info = selection_results.get('last_rebalance_info', None)
     notifier.send_backtest_notification(
         evaluation_results, holdings_df, config, capital_growth,
-        last_rebalance_date, last_rebalance_info,
+        last_rebalance_date, last_rebalance_info, fund_data=fund_data,
     )
 
     return 0

@@ -86,7 +86,7 @@ class WeChatNotifier:
             print(f"❌ 发送企业微信消息时出错: {str(e)}")
             return False
     
-    def send_backtest_notification(self, evaluation_results, holdings_df=None, config=None, capital_curve=None, last_rebalance_date=None, last_rebalance_info=None):
+    def send_backtest_notification(self, evaluation_results, holdings_df=None, config=None, capital_curve=None, last_rebalance_date=None, last_rebalance_info=None, fund_data=None):
         """
         发送回测结果通知到企业微信（整合alarm风格）
 
@@ -96,6 +96,7 @@ class WeChatNotifier:
         config (module): 配置信息
         capital_curve (pd.DataFrame): 资金曲线数据
         last_rebalance_date (datetime): 上次调仓日期
+        fund_data (dict): 预加载的基金数据（可选，传入时跳过 HDF5 加载）
 
         Returns:
         bool: 是否发送成功
@@ -107,18 +108,19 @@ class WeChatNotifier:
             max_holding_count = getattr(config, 'max_holding_count', 5)
             initial_capital = getattr(config, 'initial_usdt', 10000)
 
-            fund_data = {}
-            if config is not None:
-                fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
-                fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-                if os.path.exists(fund_data_file):
-                    try:
-                        with pd.HDFStore(fund_data_file, mode='r') as store:
-                            for key in store.keys():
-                                fund_code = key.strip('/')
-                                fund_data[fund_code] = store[key]
-                    except Exception as e:
-                        print(f"读取基金数据文件失败: {str(e)}")
+            if fund_data is None:
+                fund_data = {}
+                if config is not None:
+                    fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+                    fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+                    if os.path.exists(fund_data_file):
+                        try:
+                            with pd.HDFStore(fund_data_file, mode='r') as store:
+                                for key in store.keys():
+                                    fund_code = key.strip('/')
+                                    fund_data[fund_code] = store[key]
+                        except Exception as e:
+                            print(f"读取基金数据文件失败: {str(e)}")
 
             last_rebalance_info_data = last_rebalance_info if last_rebalance_info is not None else {}
             holdings_detail = last_rebalance_info_data.get('holdings_detail', {})
@@ -401,7 +403,7 @@ class WeChatNotifier:
             print(f"构建多配置汇总通知消息时出错: {str(e)}")
             return False
 
-    def send_alarm_notification(self, selection_results, config, capital_growth=None, holdings_df=None):
+    def send_alarm_notification(self, selection_results, config, capital_growth=None, holdings_df=None, fund_data=None):
         """
         发送 Alarm 通知（实盘持仓和调仓建议）
 
@@ -410,6 +412,7 @@ class WeChatNotifier:
         config (module): 配置信息
         capital_growth (pd.DataFrame): 资金曲线数据
         holdings_df (pd.DataFrame): 持仓数据
+        fund_data (dict): 预加载的基金数据（可选，传入时跳过 HDF5 加载）
 
         Returns:
         bool: 是否发送成功
@@ -420,17 +423,18 @@ class WeChatNotifier:
             max_holding_count = getattr(config, 'max_holding_count', 5)
             initial_usdt = getattr(config, 'initial_usdt', 10000)
 
-            fund_data = {}
-            fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
-            fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-            if os.path.exists(fund_data_file):
-                try:
-                    with pd.HDFStore(fund_data_file, mode='r') as store:
-                        for key in store.keys():
-                            fund_code = key.strip('/')
-                            fund_data[fund_code] = store[key]
-                except Exception as e:
-                    print(f"读取基金数据文件失败: {str(e)}")
+            if fund_data is None:
+                fund_data = {}
+                fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+                fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
+                if os.path.exists(fund_data_file):
+                    try:
+                        with pd.HDFStore(fund_data_file, mode='r') as store:
+                            for key in store.keys():
+                                fund_code = key.strip('/')
+                                fund_data[fund_code] = store[key]
+                    except Exception as e:
+                        print(f"读取基金数据文件失败: {str(e)}")
 
             content = f"""## {backtest_name} - 实盘信号通知
 
