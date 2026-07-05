@@ -12,6 +12,7 @@ import sys
 import logging
 import importlib
 import shutil
+import time
 from datetime import datetime
 from tqdm import tqdm
 import warnings
@@ -152,7 +153,7 @@ class SimpleFactorOptimizer:
         self.ascending = ascending
 
         # 创建输出目录
-        self.output_dir = str(Path(__file__).resolve().parent.parent / 'data' / '参数搜索结果')
+        self.output_dir = str(Path(__file__).resolve().parent.parent / 'data' / 'tool2结果')
         os.makedirs(self.output_dir, exist_ok=True)
 
         # 保存原始配置（deepcopy 防止迭代间交叉污染）
@@ -223,34 +224,45 @@ class SimpleFactorOptimizer:
         Returns:
         dict: 评估结果，失败返回 None
         """
+        # 检查停止信号：UI 点击"结束运行"时立即返回
+        if _stop_event is not None and _stop_event.is_set():
+            return None
+        
+        # 检查暂停信号：UI 点击"暂停运行"时阻塞等待
+        if _pause_event is not None and not _pause_event.is_set():
+            while not _pause_event.is_set():
+                if _stop_event is not None and _stop_event.is_set():
+                    return None
+                time.sleep(0.3)
+        
         logger.info(f"评估因子: {factor_name}, 参数: {factor_param}")
+        
+        # 尝试进行评估，如果中途被中断也更新一次进度
+        _iteration_done = [False]
 
-        # 修复 P1-2: 不再原地修改全局 self.config.factor_config。
-        # 改为构建独立的 trial_factor_config 并通过 _ScopedFactorConfig 透传，
-        # 即使崩溃也不会污染全局 config（避免下一次 prepare_data/calc_factors 用错因子）。
-        base_fc = self.config.factor_config
-        trial_screening = copy.deepcopy(base_fc.get('screening_factors', []))
-        trial_pre_filter = copy.deepcopy(base_fc.get('pre_filter_factors', []))
-        trial_post_filter = copy.deepcopy(base_fc.get('post_filter_factors', []))
+        # 修复：仅使用当前测试的因子，不包含 config.py 中的原有因子
+        trial_screening = []
+        trial_pre_filter = []
+        trial_post_filter = []
 
         factor_col_name = None
 
         try:
             # 构建本 trial 的因子配置（仅作用于局部副本，不碰全局）
             if self.factor_type == 'screening':
-                trial_screening = trial_screening + [
+                trial_screening = [
                     (factor_name, self.ascending, factor_param, 1.0)
                 ]
             elif self.factor_type == 'pre_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("前置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                trial_pre_filter = trial_pre_filter + [
+                trial_pre_filter = [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
             elif self.factor_type == 'post_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("后置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                trial_post_filter = trial_post_filter + [
+                trial_post_filter = [
                     (factor_name, factor_param, filter_rule, keep_condition)
                 ]
 
@@ -266,12 +278,20 @@ class SimpleFactorOptimizer:
             })
             offset = getattr(self.config, 'offset_list', [0])
             offset_val = offset[0] if isinstance(offset, list) and offset else 0
+            # 回测前再次检查停止信号（避免无谓的长回测）
+            if _stop_event is not None and _stop_event.is_set():
+                logger.info(f"回测前检测到停止信号，跳过参数 {factor_param}")
+                return None
             capital_df, _ = calculate_capital_growth(
                 trial_config,
                 offset=offset_val,
                 fund_data=fund_data,
                 verbose=False,
             )
+            # 回测后检查停止信号
+            if _stop_event is not None and _stop_event.is_set():
+                logger.info(f"回测后检测到停止信号，丢弃结果（参数 {factor_param}）")
+                return None
 
             if not capital_df.empty and 'capital' in capital_df.columns:
                 # 评估策略表现（skip_chart=True 避免每次迭代生成 Plotly HTML）
@@ -292,9 +312,13 @@ class SimpleFactorOptimizer:
                     f"回撤: {eval_result.get('max_drawdown', 0):.2f}% | "
                     f"夏普: {eval_result.get('sharpe_ratio', 0):.4f}"
                 )
+                # 每次单参数评估后推进进度
+                _progress.advance(1, f"{factor_name} 参数={factor_param}")
                 return result
             else:
                 logger.warning(f"因子 {factor_name} (参数={factor_param}) 未能获取资金曲线数据")
+                # 即使失败也算一次迭代
+                _progress.advance(1, f"{factor_name} 参数={factor_param} (失败)")
                 return None
 
         except Exception as e:
@@ -368,7 +392,7 @@ class SimpleFactorOptimizer:
         return pd.DataFrame(results)
 
 
-def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio', output_dir='data/参数搜索结果'):
+def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio', output_dir='data/tool2结果'):
     """
     绘制参数与目标指标的柱状图
 
@@ -443,7 +467,7 @@ def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio',
     return image_path
 
 
-def save_results(results_df, factor_name, output_dir='data/参数搜索结果'):
+def save_results(results_df, factor_name, output_dir='data/tool2结果'):
     """
     保存优化结果到CSV文件
 
@@ -475,7 +499,7 @@ def save_results(results_df, factor_name, output_dir='data/参数搜索结果'):
 
 def run_simple_optimization(factor_name, param_values, target_metric='sharpe_ratio',
                             factor_type='screening', filter_rule=None, keep_condition=None,
-                            ascending=False, output_dir='data/参数搜索结果',
+                            ascending=False, output_dir='data/tool2结果',
                             fund_data=None, optimizer=None):
     """
     运行简化的因子参数优化
@@ -555,395 +579,203 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
             optimizer.restore_cache()
 
 
-if __name__ == '__main__':
-    import config
+# ====================================================================================================
+# 模块级配置变量（UI 可在调用 main() 前 patch 这些变量）
+# 与 tool3/tool4 的模式一致：main() 读取这些全局变量而非局部变量
+# ====================================================================================================
+
+OUTPUT_DIR = str(Path(__file__).resolve().parent.parent / 'data' / 'tool2结果' / 'test')
+
+
+class Tool2Progress:
+    """线程安全的进度追踪器，供 UI 轮询读取。"""
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._current = 0
+        self._total = 0
+        self._stage = ''
+
+    def set_total(self, total: int):
+        """设置总迭代次数。"""
+        with self._lock:
+            self._total = total
+            self._current = 0
+
+    def advance(self, count: int = 1, stage: str = ''):
+        """推进进度。"""
+        with self._lock:
+            self._current += count
+            if stage:
+                self._stage = stage
+
+    def get(self) -> tuple[int, int, str]:
+        """返回 (current, total, stage)。"""
+        with self._lock:
+            return (self._current, self._total, self._stage)
+
+
+_progress = Tool2Progress()
+
+
+_stop_event = None
+_pause_event = None
+
+
+def set_control_events(stop_event=None, pause_event=None):
+    global _stop_event, _pause_event
+    _stop_event = stop_event
+    _pause_event = pause_event
+
+
+def get_progress() -> tuple[int, int, str]:
+    """供 UI 轮询读取进度。"""
+    return _progress.get()
+
+# 开关：True=过滤因子优化（区域1），False=筛选因子优化（区域2）
+ENABLE_FILTER_OPTIMIZATION = True
+
+# ---- 区域1：过滤因子配置 ----
+FILTER_FACTOR_NAMES = ['MaxDrawdown', 'Drawdown']
+FILTER_PARAM_VALUES = range(20, 21, 1)
+FILTER_RULES = ['pct:<20']
+FILTER_KEEP_CONDITIONS = [True, False]
+FILTER_FACTOR_TYPES = ['post_filter']
+
+# ---- 区域2：筛选因子配置 ----
+# 空列表表示从 config.screening_factors 读取
+SCREENING_FACTOR_NAMES: list[str] = []
+SCREENING_PARAM_VALUES = range(20, 21, 1)
+SCREENING_ASCENDING = [False, True]
+
+
+def main():
+    """运行因子参数搜索。
+
+    读取模块级配置变量（OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FILTER_FACTOR_NAMES 等），
+    执行优化。UI 通过 patch 这些模块级变量后调用此函数。
     
-    # ====================================================================================================
-    # 输出目录配置
-    # ====================================================================================================
+    也支持从环境变量读取参数（以 TOOL2_ 为前缀），用于 subprocess 模式。
+    """
+    global OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FILTER_FACTOR_NAMES, FILTER_PARAM_VALUES, FILTER_RULES, FILTER_KEEP_CONDITIONS, FILTER_FACTOR_TYPES, SCREENING_FACTOR_NAMES, SCREENING_PARAM_VALUES, SCREENING_ASCENDING
     
-    # 设置输出目录路径（修复问题 5.1: 使用 Path 确保跨平台兼容性）
-    OUTPUT_DIR = str(Path(__file__).resolve().parent.parent / 'data' / '参数搜索结果' / 'test_post_filter_False_B')
+    if os.environ.get('TOOL2_OUTPUT_DIR'):
+        OUTPUT_DIR = os.environ['TOOL2_OUTPUT_DIR']
     
-    # ====================================================================================================
-    # 优化开关配置
-    # ====================================================================================================
+    if os.environ.get('TOOL2_ENABLE_FILTER_OPTIMIZATION'):
+        ENABLE_FILTER_OPTIMIZATION = (os.environ['TOOL2_ENABLE_FILTER_OPTIMIZATION'] == '1')
     
-    # 开关控制：True=开启过滤因子优化(区域1)，False=开启筛选因子优化（区域2：筛选因子）
-    # 只能选择其中一个开启，不能同时开启
-    ENABLE_FILTER_OPTIMIZATION = True  # 设置为False则开启筛选因子优化
+    if os.environ.get('TOOL2_FILTER_FACTOR_NAMES'):
+        FILTER_FACTOR_NAMES = [x.strip() for x in os.environ['TOOL2_FILTER_FACTOR_NAMES'].split(',') if x.strip()]
     
-    # ====================================================================================================
-    # 区域1：过滤因子配置（前置过滤和后置过滤）True
-    # ====================================================================================================
+    if os.environ.get('TOOL2_FILTER_PARAM_START'):
+        start = int(os.environ.get('TOOL2_FILTER_PARAM_START', 20))
+        stop = int(os.environ.get('TOOL2_FILTER_PARAM_STOP', 250))
+        step = int(os.environ.get('TOOL2_FILTER_PARAM_STEP', 10))
+        FILTER_PARAM_VALUES = list(range(start, stop + 1, step))
     
+    if os.environ.get('TOOL2_FILTER_RULES'):
+        FILTER_RULES = [x.strip() for x in os.environ['TOOL2_FILTER_RULES'].split(',') if x.strip()]
+    
+    if os.environ.get('TOOL2_FILTER_KEEP_CONDITIONS'):
+        FILTER_KEEP_CONDITIONS = [x.strip().lower() == 'true' for x in os.environ['TOOL2_FILTER_KEEP_CONDITIONS'].split(',')]
+    
+    if os.environ.get('TOOL2_FILTER_FACTOR_TYPES'):
+        FILTER_FACTOR_TYPES = [x.strip() for x in os.environ['TOOL2_FILTER_FACTOR_TYPES'].split(',') if x.strip()]
+    
+    if os.environ.get('TOOL2_SCREENING_FACTOR_NAMES'):
+        SCREENING_FACTOR_NAMES = [x.strip() for x in os.environ['TOOL2_SCREENING_FACTOR_NAMES'].split(',') if x.strip()]
+    
+    if os.environ.get('TOOL2_SCREENING_PARAM_START'):
+        start = int(os.environ.get('TOOL2_SCREENING_PARAM_START', 10))
+        stop = int(os.environ.get('TOOL2_SCREENING_PARAM_STOP', 100))
+        step = int(os.environ.get('TOOL2_SCREENING_PARAM_STEP', 5))
+        SCREENING_PARAM_VALUES = list(range(start, stop + 1, step))
+    
+    if os.environ.get('TOOL2_SCREENING_ASCENDING'):
+        SCREENING_ASCENDING = [x.strip().lower() == 'true' for x in os.environ['TOOL2_SCREENING_ASCENDING'].split(',')]
+    
+    # 修复：因子名称格式转换 - 将 Alpha_XXX 转换为 Alpha_factors.Alpha_XXX
+    def _normalize_factor_name(name):
+        if name.startswith('Alpha_') and not name.startswith('Alpha_factors.'):
+            return f'Alpha_factors.{name}'
+        return name
+    
+    FILTER_FACTOR_NAMES = [_normalize_factor_name(n) for n in FILTER_FACTOR_NAMES]
+    SCREENING_FACTOR_NAMES = [_normalize_factor_name(n) for n in SCREENING_FACTOR_NAMES]
+    
+    # 确保输出目录存在
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+
     if ENABLE_FILTER_OPTIMIZATION:
-        # 开启过滤因子优化时，定义要优化的过滤因子列表和参数范围
-        # ====================================================================================================
-        # 过滤因子分类说明：
-        # 1. 预过滤因子(Pre-Filter)：在选币前过滤，删除不符合条件的标的
-        #    - 过滤规则：keep_condition=False 表示删除满足条件的
-        # 2. 后置过滤因子(Post-Filter)：在选币后过滤，保留正常范围内的
-        #    - 过滤规则：keep_condition=True 表示保留满足条件的
-        # ====================================================================================================
-        
-        # ---- 预过滤因子（删除不符合条件的标的）----
-        # keep_condition=False: 删除满足条件的标的
-        filter_factor_names = [
-            # === 风险过滤类 ===
-            'MaxDrawdown',                 # 最大回撤，>80%百分位删除
-            'Drawdown',                    # 回撤，>80%百分位删除
-            # 'ResidualVolatility',          # 残余波动，>80%百分位删除
-            # 'NATR_Pct',                    # 归一化ATR变化，>80%百分位删除
-            # 'AtrCloseRatio',              # ATR/收盘价比，>80%百分位删除
-            # 'Rejection_Max',               # 最大日内回撤，val==1删除（曾大幅下跌）
-            # # # === 空头信号过滤类 ===
-            # 'BearishCompositeSingle',       # 空头综合信号，>70%百分位删除
-            # 'BearishComposite',             # 空头综合信号，>70%百分位删除
-            # # === 狂热逃顶过滤 ===
-            # 'VAB_Peak',                    # 极度狂热状态，val==1删除
-            # # # # # #  === 趋势/动量类（推荐） ===
-            # # 'ER',                          # 效率比率，0~1，降序
-            # 'PctChange',                   # n日涨跌幅，降序
-            # 'PctChangeMax',                # n日最大单日涨幅，降序
-            # 'MaSlope',                     # 均线斜率，降序
-            # 'MACDDif',                     # MACD差值，降序
-            # 'AO',                          # 动量震荡，降序
-            # 'Rsi',                         # RSI，0~100，降序
-            # 'Cmo',                         # CMO动量，-100~100，降序
-            # 'Ichimoku',                    # 一目云图，-1~1，降序
-            # # 'TMV',                         # 趋势动量综合，-2~2，降序
-            # 'Trend_score',                 # 趋势评分，降序
-            # 'Trend_score2',                # 趋势评分2，降序
-            # 'Ema7Slope',                   # EMA7斜率，降序
-            # '9_SharpeMomentum',            # 夏普动量，降序
-            # 'GainLossRatio',               # 涨幅/跌幅比，降序
-            # 'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
-            # 'BOP',                         # 动量摆动指标，-1~1，降序
-            # 'MarketVolumeGrowth',          # 市场成交量增长，降序
-            # 'SVWapBias',                   # VWap偏差，降序
-            # 'VWapBias_Optimized',          # VWap偏差优化，降序
-            # 'roc',                         # 变化率，降序
-            # '多头止盈',                     # 多头止盈信号，降序
-            # # # # === 超买超卖类（注意排序方向） ===
-            # # # # 升序(True)：值小表示超卖，可能反弹
-            # # # 'KdjJ',                        # KDJ的J值，升序
-            # 'Cci',                         # CCI，升序
-            # 'Cci_EMA',                     # CCI的EMA平滑，升序
-            # 'CciBiasDiff',                 # CCI偏离均值差，升序
-            # 'CciBiasRatio',                # CCI偏离均值比，升序
-            # 'Cci_v3', 'Cci_v4', 
-            # 'Cci_v5', # CCI变体，升序
-            # 'Z-CCI_EMA',                   # Z-score标准化CCI，升序
-            # 'BearishComposite',            # 空头综合，0~1，升序
-            # 'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
-            # 'Dmom',                        # 下行动量，升序
-            # 'Hdd',                         # 下行偏差，升序
-            # 'Kdj',                         # KDJ的J值，降序（值大超买）
-            # # # # === 趋势强度/波动类 ===
-            # 'ADX',                         # 趋势强度，0~100，降序
-            # 'AdxPlus',                     # +DI方向性指标，降序
-            # 'AdxVolWaves',                 # ADX波动组合
-            # 'ATR',                         # 真实波幅，需结合
-            # 'AtrCloseRatio',               # ATR/收盘价比，需结合
-            # 'NATR_Pct',                    # 归一化ATR变化，需结合
-            # 'Boll',                        # 布林带位置，需结合
-            # 'Bolling_v1',                  # 布林带Z-Score，需结合
-            # 'BOLL_Width',                  # 布林带宽变化，需结合
-            # 'Bias',                        # 偏离率，需结合
-            # 'BiasSma',                     # 偏离率平滑，需结合
-            # # # # # # # === 成交量/流动性类 ===
-            # # 'AvgAmount_Filter',              # 成交量过滤，0~1，降序
-            # 'Alpha006',                    # 量价相关性，-1~1，降序
-            # 'Amv',                         # 成交金额标准化，0~1，降序
-            # 'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
-            # 'VolumeUP',                    # 放量比例，0~1，降序
-            # 'Volume_RS',                    # 成交量相对强度，降序
-            # 'UpRatio',                     # 上涨时间比，0~1，降序
-            # 'UpTimeRatio',                 # 上涨时间比，0~1，降序
-            # 'UpVolRatio',                  # 上涨成交量比，0~1，降序
-            # 'TurnoverRate',                # 换手率，需结合
-            # 'BreakoutPct',                 # 突破百分比，需结合
-            # # # === 辅助/复合类 ===
-            # 'MAAMT',                       # MA综合，需结合
-            # 'MA_Alignment',                # MA对齐度，需结合
-            # 'NatGator',                    # NatGator指标，需结合
-            # 'PctMax',                      # 价格位置，需结合
-            # 'PSY',                         # 心理线，需结合
-            # 'Rejection_Max',               # 最大回撤过滤，0/1
-            # 'VAB_Peak',                    # 狂热逃顶，0/1
-            # 'MaxDrawdown',                  # 最大回撤，需结合
-            # 'Drawdown',                     # 回撤，需结合
-            # 'ResidualVolatility',           # 残余波动，需结合
-
-
-        ]
-        filter_param_values = range(20, 21, 1) # 两个因子的参数范围  # 参数范围：75-95
-        # filter_param_values = [(d, t) for d in range(5, 11) for t in range(200*10000, 1100*10000, 200*10000)]
-        filter_rules = ['pct:<20']  # 过滤规则：保留百分位数大于70%的数据（即删除最高的30%）
-        filter_keep_conditions = [True, False]  # False=删除满足条件的
-        # filter_factor_types = ['pre_filter']
-        filter_factor_types = ['post_filter']
-        
-        # ---- 后置过滤因子（保留正常范围内的标的）----
-        # keep_condition=True: 保留满足条件的标的
-        # 注意：后置过滤因子需要单独设置 filter_factor_types = ['post_filter']
-        # filter_factor_names_post = [
-        #     'CciBiasRatioStd',           # 波动性适中，pct:>20 & <80
-        #     'ILLIQ',                      # 流动性适中，pct:<80
-        #     'TurnoverRate',               # 换手率适中，pct:>20 & <80
-        #     'VAB_Peak',                   # 非狂热状态，val:==0
-        # ]
+        eff_filter_factor_names = FILTER_FACTOR_NAMES
+        eff_filter_param_values = FILTER_PARAM_VALUES
+        eff_filter_rules = FILTER_RULES
+        eff_filter_keep_conditions = FILTER_KEEP_CONDITIONS
+        eff_filter_factor_types = FILTER_FACTOR_TYPES
+        eff_screening_factor_names = []
+        eff_screening_param_values = []
+        eff_screening_ascending = []
     else:
-        # 关闭过滤因子优化时，从config.py读取配置
-        filter_factor_names = []
-        filter_param_values = []
-        filter_rules = []
-        filter_keep_conditions = []
-        filter_factor_types = []
-    
-    # ====================================================================================================
-    # 区域2：筛选因子配置（用于排序选股）False
-    # ====================================================================================================
-    
-    if not ENABLE_FILTER_OPTIMIZATION:
-        # 开启筛选因子优化时，定义要优化的筛选因子列表和参数范围
-        # ====================================================================================================
-        # 因子分类说明：
-        # 1. 排序筛选因子(Screening)：有明确方向性，适合用于排序选股
-        #    - 趋势/动量类：ER, PctChange, MaSlope, MACDDif, AO, Rsi等
-        #    - 超买超卖类：Cci, KdjJ, BearishComposite等（需注意排序方向）
-        # 2. 预过滤因子(Pre-Filter)：判断市场状态，过滤不符合条件的标的
-        #    - 如MaxDrawdown, ResidualVolatility等
-        # 3. 后置过滤因子(Post-Filter)：过滤极端值，保留正常范围
-        #    - 如VAB_Peak, CciBiasRatioStd等
-        # 4. 不适合做排序的因子：无明确方向性或绝对值不可比
-        #    - 如Volume, QuoteVolumeMean等成交量绝对值
-        # ====================================================================================================
-        
-        # ---- 推荐排序筛选因子 ----
-        screening_factor_names = [
-            # === Alpha_factors 因子（97个，已适配基金数据） ===
-            # 注意：因子路径为 Alpha_factors.Alpha_XXX，已删除失效因子 022, 042, 083
-            'Alpha_factors.Alpha_001',
-            'Alpha_factors.Alpha_002',
-            'Alpha_factors.Alpha_003',
-            'Alpha_factors.Alpha_004',
-            'Alpha_factors.Alpha_005',
-            'Alpha_factors.Alpha_006',
-            'Alpha_factors.Alpha_007',
-            'Alpha_factors.Alpha_008',
-            'Alpha_factors.Alpha_009',
-            'Alpha_factors.Alpha_010',
-            'Alpha_factors.Alpha_011',
-            'Alpha_factors.Alpha_012',
-            'Alpha_factors.Alpha_013',
-            'Alpha_factors.Alpha_014',
-            'Alpha_factors.Alpha_015',
-            'Alpha_factors.Alpha_016',
-            'Alpha_factors.Alpha_017',
-            'Alpha_factors.Alpha_018',
-            'Alpha_factors.Alpha_019',
-            'Alpha_factors.Alpha_020',
-            'Alpha_factors.Alpha_021',
-            # Alpha_022 已删除（完全依赖 Inst_Net_Buy，恒为0）
-            'Alpha_factors.Alpha_023',
-            'Alpha_factors.Alpha_024',
-            'Alpha_factors.Alpha_025',
-            'Alpha_factors.Alpha_026',
-            'Alpha_factors.Alpha_027',
-            'Alpha_factors.Alpha_028',
-            'Alpha_factors.Alpha_029',
-            'Alpha_factors.Alpha_030',
-            'Alpha_factors.Alpha_031',
-            'Alpha_factors.Alpha_032',
-            'Alpha_factors.Alpha_033',
-            'Alpha_factors.Alpha_034',
-            'Alpha_factors.Alpha_035',
-            'Alpha_factors.Alpha_036',
-            'Alpha_factors.Alpha_037',
-            'Alpha_factors.Alpha_038',
-            'Alpha_factors.Alpha_039',
-            'Alpha_factors.Alpha_040',
-            'Alpha_factors.Alpha_041',
-            # Alpha_042 已删除（完全依赖 Inst_Net_Buy，恒为0）
-            'Alpha_factors.Alpha_043',
-            'Alpha_factors.Alpha_044',
-            'Alpha_factors.Alpha_045',
-            'Alpha_factors.Alpha_046',
-            'Alpha_factors.Alpha_047',
-            'Alpha_factors.Alpha_048',
-            'Alpha_factors.Alpha_049',
-            'Alpha_factors.Alpha_050',
-            'Alpha_factors.Alpha_051',
-            'Alpha_factors.Alpha_052',
-            'Alpha_factors.Alpha_053',
-            'Alpha_factors.Alpha_054',
-            'Alpha_factors.Alpha_055',
-            'Alpha_factors.Alpha_056',
-            'Alpha_factors.Alpha_057',
-            'Alpha_factors.Alpha_058',
-            'Alpha_factors.Alpha_059',
-            'Alpha_factors.Alpha_060',
-            'Alpha_factors.Alpha_061',
-            'Alpha_factors.Alpha_062',
-            'Alpha_factors.Alpha_063',
-            'Alpha_factors.Alpha_064',
-            'Alpha_factors.Alpha_065',
-            'Alpha_factors.Alpha_066',
-            'Alpha_factors.Alpha_067',
-            'Alpha_factors.Alpha_068',
-            'Alpha_factors.Alpha_069',
-            'Alpha_factors.Alpha_070',
-            'Alpha_factors.Alpha_071',
-            'Alpha_factors.Alpha_072',
-            'Alpha_factors.Alpha_073',
-            'Alpha_factors.Alpha_074',
-            'Alpha_factors.Alpha_075',
-            'Alpha_factors.Alpha_076',
-            'Alpha_factors.Alpha_077',
-            'Alpha_factors.Alpha_078',
-            'Alpha_factors.Alpha_079',
-            'Alpha_factors.Alpha_080',
-            'Alpha_factors.Alpha_081',
-            'Alpha_factors.Alpha_082',
-            # Alpha_083 已删除（完全依赖 Inst_Net_Buy，恒为0）
-            'Alpha_factors.Alpha_084',
-            'Alpha_factors.Alpha_085',
-            'Alpha_factors.Alpha_086',
-            'Alpha_factors.Alpha_087',
-            'Alpha_factors.Alpha_088',
-            'Alpha_factors.Alpha_089',
-            'Alpha_factors.Alpha_090',
-            'Alpha_factors.Alpha_091',
-            'Alpha_factors.Alpha_092',
-            'Alpha_factors.Alpha_093',
-            'Alpha_factors.Alpha_094',
-            'Alpha_factors.Alpha_095',
-            'Alpha_factors.Alpha_096',
-            'Alpha_factors.Alpha_097',
-            'Alpha_factors.Alpha_098',
-            'Alpha_factors.Alpha_099',
-            'Alpha_factors.Alpha_100',
-            
-            # === 趋势/动量类（推荐） ===
-            # 'ER',                          # 效率比率，0~1，降序
-            # 'PctChange',                   # n日涨跌幅，降序
-            # 'PctChangeMax',                # n日最大单日涨幅，降序
-            # 'MaSlope',                     # 均线斜率，降序
-            # 'MACDDif',                     # MACD差值，降序
-            # # 'AO',                          # 动量震荡，降序
-            # 'Rsi',                         # RSI，0~100，降序
-            # 'Cmo',                         # CMO动量，-100~100，降序
-            # 'Ichimoku',                    # 一目云图，-1~1，降序
-            # 'TMV',                         # 趋势动量综合，-2~2，降序
-            # 'Trend_score',                 # 趋势评分，降序
-            # 'Trend_score2',                # 趋势评分2，降序
-            # 'Ema7Slope',                   # EMA7斜率，降序
-            # '9_SharpeMomentum',            # 夏普动量，降序
-            # 'GainLossRatio',               # 涨幅/跌幅比，降序
-            # 'Alpha101',                    # (收盘-开盘)/(最高-最低)，降序
-            # 'BOP',                         # 动量摆动指标，-1~1，降序
-            # 'MarketVolumeGrowth',          # 市场成交量增长，降序
-            # 'SVWapBias',                   # VWap偏差，降序
-            # 'VWapBias_Optimized',          # VWap偏差优化，降序
-            # 'roc',                         # 变化率，降序
-            # '多头止盈',                     # 多头止盈信号，降序
-            
-            # # === 超买超卖类（注意排序方向） ===
-            # # 升序(True)：值小表示超卖，可能反弹
-            # 'KdjJ',                        # KDJ的J值，升序
-            # 'Cci',                         # CCI，升序
-            # 'Cci_EMA',                     # CCI的EMA平滑，升序
-            # 'CciBiasDiff',                 # CCI偏离均值差，升序
-            # 'CciBiasRatio',                # CCI偏离均值比，升序
-            # 'Cci_v3', 'Cci_v4',
-            #  'Cci_v5', # CCI变体，升序
-            # 'Z-CCI_EMA',                   # Z-score标准化CCI，升序
-            # 'BearishComposite',            # 空头综合，0~1，升序
-            # 'BearishCompositeSingle',      # 空头综合单参数，0~1，升序
-            # 'Dmom',                        # 下行动量，升序
-            # 'Hdd',                         # 下行偏差，升序
-            # 'Kdj',                         # KDJ的J值，降序（值大超买）
-            
-            # # === 趋势强度/波动类 ===
-            # 'ADX',                         # 趋势强度，0~100，降序
-            # 'AdxPlus',                     # +DI方向性指标，降序
-            # 'AdxVolWaves',                 # ADX波动组合
-            # 'ATR',                         # 真实波幅，需结合
-            # 'AtrCloseRatio',               # ATR/收盘价比，需结合
-            # 'NATR_Pct',                    # 归一化ATR变化，需结合
-            # 'Boll',                        # 布林带位置，需结合
-            # 'Bolling_v1',                  # 布林带Z-Score，需结合
-            # 'BOLL_Width',                  # 布林带宽变化，需结合
-            # 'Bias',                        # 偏离率，需结合
-            # 'BiasSma',                     # 偏离率平滑，需结合
-            
-            # # === 成交量/流动性类 ===
-            # 'Alpha006',                    # 量价相关性，-1~1，降序
-            # 'Amv',                         # 成交金额标准化，0~1，降序
-            # 'QuoteVolumeMeanQ',            # 成交量分位数，0~1，降序
-            # 'VolumeUP',                    # 放量比例，0~1，降序
-            # 'Volume_RS',                    # 成交量相对强度，降序
-            # 'UpRatio',                     # 上涨时间比，0~1，降序
-            # 'UpTimeRatio',                 # 上涨时间比，0~1，降序
-            # 'UpVolRatio',                  # 上涨成交量比，0~1，降序
-            # 'TurnoverRate',                # 换手率，需结合
-            # 'BreakoutPct',                 # 突破百分比，需结合
-            
-            # # === 辅助/复合类 ===
-            # 'MAAMT',                       # MA综合，需结合
-            # 'MA_Alignment',                # MA对齐度，需结合
-            # 'NatGator',                    # NatGator指标，需结合
-            # 'PctMax',                      # 价格位置，需结合
-            # 'PSY',                         # 心理线，需结合
-            # 'Rejection_Max',               # 最大回撤过滤，0/1
-            # 'VAB_Peak',                    # 狂热逃顶，0/1
-            # 'MaxDrawdown',                  # 最大回撤，需结合
-            # 'Drawdown',                     # 回撤，需结合
-            # 'ResidualVolatility',           # 残余波动，需结合
-        ]
-        screening_param_values = range(20, 21, 1)  # 参数范围：20, 21, 22
-        screening_ascending = [False, True]  # 排序方式：True=升序（从小到大），False=降序（从大到小）
-    else:
-        # 关闭筛选因子优化时，从config.py读取配置
-        screening_factor_names = [factor[0] for factor in config.screening_factors]
-        screening_param_values = []
-        screening_ascending = [factor[1] for factor in config.screening_factors]
-    
-    # ====================================================================================================
-    # 执行优化（根据开关选择）
-    # ====================================================================================================
-    # 核心优化：只加载一次数据，所有迭代复用内存中的 fund_data
-    # 优化结束后统一恢复 HDF 缓存
+        eff_filter_factor_names = []
+        eff_filter_param_values = []
+        eff_filter_rules = []
+        eff_filter_keep_conditions = []
+        eff_filter_factor_types = []
+        # 筛选模式：SCREENING_FACTOR_NAMES 为空时从 config 读取
+        if SCREENING_FACTOR_NAMES:
+            eff_screening_factor_names = SCREENING_FACTOR_NAMES
+        else:
+            eff_screening_factor_names = [factor[0] for factor in config.screening_factors]
+        eff_screening_param_values = SCREENING_PARAM_VALUES
+        eff_screening_ascending = SCREENING_ASCENDING
 
     # 创建优化器并加载数据（仅一次磁盘 I/O）
     optimizer = SimpleFactorOptimizer(config=config, target_metric='sharpe_ratio')
     fund_data = optimizer.load_data()
 
-    # 用于汇总所有因子结果
+    # 计算总迭代次数（每个参数组合算一次）
+    total_iterations = 0
+    if ENABLE_FILTER_OPTIMIZATION:
+        total_iterations = len(eff_filter_factor_names) * len(eff_filter_factor_types) * \
+                          len(eff_filter_keep_conditions) * len(eff_filter_rules) * \
+                          len(list(eff_filter_param_values))
+    else:
+        total_iterations = len(eff_screening_factor_names) * len(eff_screening_ascending) * \
+                          len(list(eff_screening_param_values))
+    
+    logger.info(f"预计总迭代次数: {total_iterations}")
+    _progress.set_total(total_iterations)
+    _progress.advance(0, "初始化")
+
     all_results = []
 
     try:
         if ENABLE_FILTER_OPTIMIZATION:
-            # ====================================================================================================
-            # 执行过滤因子优化（区域1）
-            # ====================================================================================================
-
             logger.info("=" * 60)
             logger.info("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
             logger.info(f"筛选因子配置：使用 config.py 中的配置")
             logger.info(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
 
-            for factor_name in filter_factor_names:
-                for factor_type in filter_factor_types:
-                    for keep_condition in filter_keep_conditions:
-                        for filter_rule in filter_rules:
+            for factor_name in eff_filter_factor_names:
+                for factor_type in eff_filter_factor_types:
+                    for keep_condition in eff_filter_keep_conditions:
+                        for filter_rule in eff_filter_rules:
+                            if _stop_event is not None and _stop_event.is_set():
+                                logger.info("检测到停止信号，终止优化")
+                                return
+                            
+                            if _pause_event is not None:
+                                _pause_event.wait()
+                                if _stop_event is not None and _stop_event.is_set():
+                                    logger.info("检测到停止信号，终止优化")
+                                    return
+
                             logger.info(f"开始优化过滤因子: {factor_name} | 类型: {factor_type} | 规则: {filter_rule} | 保留: {keep_condition}")
 
                             results_df, csv_path, image_path = run_simple_optimization(
                                 factor_name=factor_name,
-                                param_values=filter_param_values,
+                                param_values=eff_filter_param_values,
                                 target_metric='sharpe_ratio',
                                 factor_type=factor_type,
                                 filter_rule=filter_rule,
@@ -955,28 +787,38 @@ if __name__ == '__main__':
 
                             logger.info(f"过滤因子 {factor_name} (type={factor_type}, keep={keep_condition}) 完成 → {csv_path}")
 
-                            # 收集结果用于汇总（修复问题 2.2: 去除不必要的 .copy()）
                             results_df['filter_rule'] = filter_rule
                             results_df['keep_condition'] = keep_condition
                             results_df['factor_type'] = factor_type
                             all_results.append(results_df)
-        else:
-            # ====================================================================================================
-            # 执行筛选因子优化（区域2）
-            # ====================================================================================================
 
+                            # evaluate_single_factor 内部已自动更新进度，此处无需 advance
+                            if _stop_event is not None and _stop_event.is_set():
+                                logger.info("检测到停止信号，终止优化")
+                                return
+        else:
             logger.info("=" * 60)
             logger.info("【模式：筛选因子优化】开始执行筛选因子优化（用于排序选股）")
             logger.info(f"前置过滤因子: {[f[0] for f in config.pre_filter_factors]}")
             logger.info(f"后置过滤因子: {[f[0] for f in config.post_filter_factors]}")
 
-            for factor_name in screening_factor_names:
-                for ascending in screening_ascending:
+            for factor_name in eff_screening_factor_names:
+                for ascending in eff_screening_ascending:
+                    if _stop_event is not None and _stop_event.is_set():
+                        logger.info("检测到停止信号，终止优化")
+                        return
+                    
+                    if _pause_event is not None:
+                        _pause_event.wait()
+                        if _stop_event is not None and _stop_event.is_set():
+                            logger.info("检测到停止信号，终止优化")
+                            return
+
                     logger.info(f"开始优化筛选因子: {factor_name} | 排序: {'升序' if ascending else '降序'}")
 
                     results_df, csv_path, image_path = run_simple_optimization(
                         factor_name=factor_name,
-                        param_values=screening_param_values,
+                        param_values=eff_screening_param_values,
                         target_metric='sharpe_ratio',
                         factor_type='screening',
                         keep_condition=None,
@@ -988,20 +830,18 @@ if __name__ == '__main__':
 
                     logger.info(f"筛选因子 {factor_name} (ascending={ascending}) 完成 → {csv_path}")
 
-                    # 收集结果用于汇总
                     results_df['filter_rule'] = 'N/A'
                     results_df['keep_condition'] = 'N/A'
                     results_df['factor_type'] = 'screening'
                     all_results.append(results_df)
 
-        # ====================================================================================================
-        # 生成汇总CSV文件
-        # ====================================================================================================
+                    if _stop_event is not None and _stop_event.is_set():
+                        logger.info("检测到停止信号，终止优化")
+                        return
 
+        # 生成汇总 CSV
         if all_results:
             summary_df = pd.concat(all_results, ignore_index=True)
-
-            # 修复问题 5.2: 按 target_metric 排序而非硬编码 cumulative_net_value
             sort_col = 'sharpe_ratio' if 'sharpe_ratio' in summary_df.columns else 'cumulative_net_value'
             summary_df = summary_df.sort_values(sort_col, ascending=False).reset_index(drop=True)
 
@@ -1014,7 +854,6 @@ if __name__ == '__main__':
             logger.info(f"汇总CSV文件已保存: {summary_csv_path}")
             logger.info(f"共汇总 {len(summary_df)} 条结果，按 {sort_col} 倒序排序")
 
-            # 显示前10名
             top10_cols = ['factor_name', 'factor_param', sort_col, 'annual_return', 'max_drawdown']
             display_cols = [c for c in top10_cols if c in summary_df.columns]
             logger.info("\n前10名结果:\n" + summary_df[display_cols].head(10).to_string(index=False))
@@ -1022,6 +861,9 @@ if __name__ == '__main__':
             logger.warning("所有因子优化完成，但没有结果数据，无法生成汇总CSV文件")
 
     finally:
-        # 恢复原始 HDF 缓存（修复问题 1.1: 防止迭代污染）
         optimizer.restore_cache()
+
+
+if __name__ == '__main__':
+    main()
 

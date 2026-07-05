@@ -20,18 +20,21 @@ from tqdm import tqdm
 logger = logging.getLogger('fund_rotation.capital_growth')
 
 
-def load_from_hdf(file_path):
+def load_from_hdf(file_path, verbose=False):
     """
     从HDF文件加载数据
-    
+
     Parameters:
     file_path (str): HDF文件路径
-    
+    verbose (bool): 是否打印详细日志，默认 False
+
     Returns:
-    dict: 包含基金数据的字典    """
+    dict: 包含基金数据的字典
+    """
     try:
         data = {}
-        print(f"🌀 正在打开HDF文件: {file_path}")
+        if verbose:
+            print(f"🌀 正在打开HDF文件: {file_path}")
         with pd.HDFStore(file_path, mode='r') as store:
             # 获取所有键（基金代码）
             keys = store.keys()
@@ -57,7 +60,7 @@ def load_from_hdf(file_path):
         traceback.print_exc()
         return {}
 
-def delete_pre_filter(fund_data, pre_filter_factors):
+def delete_pre_filter(fund_data, pre_filter_factors, verbose=False):
     """
     删除不满足前置过滤条件的基金数据
     
@@ -221,7 +224,8 @@ def delete_pre_filter(fund_data, pre_filter_factors):
                             removed_count += 1
                             # print(f"  剔除基金 {symbol}: 满足条件 {factor_col_name} {filter_rule}")
             else:
-                print(f"警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
+                if verbose:
+                    print(f"警告: 基金 {symbol} 中不存在因子列{factor_col_name}，跳过该因子的过滤")
 
         # 如果满足所有前置条件，则保留该基金
         if is_valid:
@@ -1023,17 +1027,18 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
             print("回测完成，但没有生成资金曲线数据")
     
     if last_rebalance_info:
-        logger.info("")
-        logger.info(f"📅 最新调仓记录 ({last_rebalance_info['date']}):")
-        logger.info(f"  可用资金: {last_rebalance_info['available_capital']:,.2f}")
-        for stock_detail in last_rebalance_info['rebalance_detail']['stocks']:
-            if stock_detail['status'] == '买入':
-                logger.info(f"  {stock_detail['symbol']}: 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
-            elif stock_detail['status'] == '资金不足':
-                logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
-        logger.info(f"  占用资金: {last_rebalance_info['actual_capital_used']:,.2f} | 买入手续费: {last_rebalance_info['buy_fee']:,.2f} | 剩余现金: {last_rebalance_info['idle_cash']:,.2f}")
-        logger.info(f"  账户总净值: {last_rebalance_info['current_capital']:,.2f}")
-        logger.info(f"  持仓基金: {', '.join([str(f['symbol']) for f in last_rebalance_info['selected_funds_list']])}")
+        if verbose:
+            logger.info("")
+            logger.info(f"📅 最新调仓记录 ({last_rebalance_info['date']}):")
+            logger.info(f"  可用资金: {last_rebalance_info['available_capital']:,.2f}")
+            for stock_detail in last_rebalance_info['rebalance_detail']['stocks']:
+                if stock_detail['status'] == '买入':
+                    logger.info(f"  {stock_detail['symbol']}: 取整 {stock_detail['actual_shares']}股 × {stock_detail['price']:.3f} = {stock_detail['cost']:,.2f}")
+                elif stock_detail['status'] == '资金不足':
+                    logger.info(f"  {stock_detail['symbol']}: 理论可买 {stock_detail['theoretical_shares']:.1f}股 → 不足{min_shares}股，跳过")
+            logger.info(f"  占用资金: {last_rebalance_info['actual_capital_used']:,.2f} | 买入手续费: {last_rebalance_info['buy_fee']:,.2f} | 剩余现金: {last_rebalance_info['idle_cash']:,.2f}")
+            logger.info(f"  账户总净值: {last_rebalance_info['current_capital']:,.2f}")
+            logger.info(f"  持仓基金: {', '.join([str(f['symbol']) for f in last_rebalance_info['selected_funds_list']])}")
     
     if not capital_df.empty:
         initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 10000
@@ -1058,15 +1063,16 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
         avg_loss = returns[returns < 0].mean() * 100 if losing_periods > 0 else 0
         profit_loss_ratio = abs(avg_win / avg_loss) if avg_loss != 0 else 0
         
-        logger.info("")
-        logger.info("📊 绩效统计:")
-        logger.info(f"  累计收益率: {cumulative_return:.2f}%")
-        logger.info(f"  年化收益率: {annual_return:.2f}%")
-        logger.info(f"  最大回撤: {abs(max_drawdown):.2f}%")
-        logger.info(f"  夏普比率: {sharpe_ratio:.2f}")
-        logger.info(f"  胜率: {win_rate:.2f}% ({winning_periods}胜/{losing_periods}负)")
-        logger.info(f"  盈亏比: {profit_loss_ratio:.2f}")
-        logger.info(f"  交易天数: {len(capital_df)}")
+        if verbose:
+            logger.info("")
+            logger.info("📊 绩效统计:")
+            logger.info(f"  累计收益率: {cumulative_return:.2f}%")
+            logger.info(f"  年化收益率: {annual_return:.2f}%")
+            logger.info(f"  最大回撤: {abs(max_drawdown):.2f}%")
+            logger.info(f"  夏普比率: {sharpe_ratio:.2f}")
+            logger.info(f"  胜率: {win_rate:.2f}% ({winning_periods}胜/{losing_periods}负)")
+            logger.info(f"  盈亏比: {profit_loss_ratio:.2f}")
+            logger.info(f"  交易天数: {len(capital_df)}")
     
     return capital_df, last_rebalance_info
 

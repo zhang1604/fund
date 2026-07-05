@@ -67,6 +67,46 @@ class _RestartStudy(Exception):
     pass
 
 
+class BayesianProgress:
+    """线程安全的进度追踪器，供 UI 轮询读取。
+
+    由 Optuna callback 在每个 trial 完成后更新，UI 通过 get_progress() 读取。
+    """
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._current = 0
+        self._total = 0
+        self._best_value = None
+
+    def update(self, current: int, total: int, best_value: float = None):
+        with self._lock:
+            self._current = current
+            self._total = total
+            if best_value is not None:
+                self._best_value = best_value
+
+    def get(self) -> tuple[int, int, float | None]:
+        """返回 (current, total, best_value)。"""
+        with self._lock:
+            return (self._current, self._total, self._best_value)
+
+
+_progress = BayesianProgress()
+
+
+def get_progress() -> tuple[int, int, float | None]:
+    """供 UI 轮询读取进度。"""
+    return _progress.get()
+
+
+def set_control_events(stop_event=None, pause_event=None):
+    """由 UI 设置停止/暂停事件，用于控制优化循环。"""
+    global _stop_event, _pause_event
+    _stop_event = stop_event
+    _pause_event = pause_event
+
+
 def _close_study_storage(study):
     """关闭 study 持有的 RDB 连接，释放 SQLite 文件锁（Windows 删除 db 文件前必需）
 

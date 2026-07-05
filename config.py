@@ -35,6 +35,8 @@ pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
+    # ('Alpha_factors.Alpha_076', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
+ ('MaxDrawdown', 30, 'pct:<30', False)
     # ('SVWapBias', 21, 'pct:<70', False),  # 保留收盘价排名前50%的数据
     # ('AvgAmount_Filter', (6, 800*10000), 'val:>=1', True),  
     # ('TMV', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
@@ -49,9 +51,10 @@ pre_filter_factors = [
 # 贝叶斯优化最优参数 (2026-07-02)
 # 累计净值: 2.0973, 夏普比率: 0.6267, 年化收益: 16.03%, 最大回撤: 29.95%
 screening_factors = [
-   ('Alpha_001', False, 10, 0.9),
-    ('Alpha_004', False, 40, 0.4),
-        ('Alpha_044', False, 50, 0.4)
+#    ('ER', False, 30, 0.3),
+# ('BreakoutPct', False, 35, 0.5)
+   ('Alpha_factors.Alpha_003', False, 50, 0.2),
+    ('Alpha_factors.Alpha_004', True, 40, 0.6)
 
 ]
 
@@ -71,7 +74,7 @@ post_filter_factors = [
     # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
     # ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
-    ('MaxDrawdown', 20, 'pct:<20', True),  # 保留收盘价排名前50%的数据
+    # ('MaxDrawdown', 20, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 50, 'pct:<30', False),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
 
@@ -90,10 +93,10 @@ factor_config = {
 
 # 贝叶斯优化最优参数 (2026-07-02)
 holding_config = {
-    'holding_period': 11,  # 持仓周期（天数）
-    'max_holding_count': 5,  # 最大持仓基金数量
+    'holding_period': 30,  # 持仓周期（天数）
+    'max_holding_count': 4,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [9],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [30],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
     'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）
@@ -129,7 +132,7 @@ data_config = {
 
     # 注意计算数量，不然会倒置清洗数据后，没有基金数据
     # 修复 P2-02: 不再硬编码 250*1, 而是基于本配置启用的因子窗口动态推导
-    'min_kline_num': 250 * 5,
+    'min_kline_num': 250 * 3,
 }
 
 # ====================================================================================================

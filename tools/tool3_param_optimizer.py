@@ -60,38 +60,56 @@ OPT_REALLOCATE_FUNDS = False
 OPT_OFFSET_LIST = True
 OFFSET_RANGE = range(0, 5, 1)
 
-# 5. 优化前置过滤因子
-OPT_PRE_FILTER = False
-PRE_FILTER_CONFIG = {
-    'factor_name': 'Vr',
-    'param_range': [20],
-    'rule_range': ['pct:<10', 'pct:<30', 'pct:<40', 'pct:<50', 'pct:<60', 'pct:<70', 'pct:<80'],
-    'keep_condition_range': [False]
-}
-
-# 6. 优化筛选因子
-OPT_SCREENING_FACTOR = False
-SCREENING_FACTOR_CONFIG = {
-    'factor_name': 'PctChange',
-    'param_range': [1, 3, 5, 10],
-    'weight_range': [0.1, 0.2, 0.3, 0.5, 0.8]
-}
-
-# 7. 优化后置过滤因子
-OPT_POST_FILTER = False
-POST_FILTER_CONFIG = {
-    'factor_name': 'Bias',
-    'param_range': [35],
-    'rule_range': ['rank:<3', 'rank:<4', 'rank:<6', 'rank:<7', 'rank:<8'],
-    'keep_condition_range': [False]
-}
-
 # ====================================================================================================
 
 # 创建输出目录（修复 5.1: 使用 Path 确保跨平台兼容性）
 program_name = 'test'
-output_dir = str(Path(__file__).resolve().parent.parent / 'data' / '参数调优结果' / program_name)
+output_dir = str(Path(__file__).resolve().parent.parent / 'data' / 'tool3结果' / program_name)
 os.makedirs(output_dir, exist_ok=True)
+
+
+class Tool3Progress:
+    """线程安全的进度追踪器，供 UI 轮询读取。"""
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._current = 0
+        self._total = 0
+        self._stage = ''
+
+    def set_total(self, total: int):
+        """设置总迭代次数（在 main 开始时调用）。"""
+        with self._lock:
+            self._total = total
+            self._current = 0
+
+    def advance(self, count: int = 1, stage: str = ''):
+        """推进进度（每次迭代后调用）。"""
+        with self._lock:
+            self._current += count
+            if stage:
+                self._stage = stage
+
+    def update(self, current: int, total: int, stage: str = ''):
+        """直接设置进度（兼容旧接口）。"""
+        with self._lock:
+            self._current = current
+            self._total = total
+            if stage:
+                self._stage = stage
+
+    def get(self) -> tuple[int, int, str]:
+        """返回 (current, total, stage)。"""
+        with self._lock:
+            return (self._current, self._total, self._stage)
+
+
+_progress = Tool3Progress()
+
+
+def get_progress() -> tuple[int, int, str]:
+    """供 UI 轮询读取进度。"""
+    return _progress.get()
 
 # ====================================================================================================
 
@@ -346,6 +364,8 @@ class ParameterOptimizer:
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
+            
+            _progress.advance(1, f"优化持仓周期: {period}天")
         
         # 保存结果
         self.results.extend(results)
@@ -396,6 +416,8 @@ class ParameterOptimizer:
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
+            
+            _progress.advance(1, f"优化最大持仓数量: {count}")
         
         # 保存结果
         self.results.extend(results)
@@ -423,8 +445,9 @@ class ParameterOptimizer:
         logger.info(f"{'='*80}")
         
         results = []
+        options = [True, False]
         
-        for reallocate in [True, False]:
+        for reallocate in options:
             logger.info(f"测试资金重新分配: {'启用（满仓）' if reallocate else '禁用（部分仓位）'}")
             
             config_params = {
@@ -442,6 +465,8 @@ class ParameterOptimizer:
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
+            
+            _progress.advance(1, f"优化资金重新分配: {'启用' if reallocate else '禁用'}")
         
         # 保存结果
         self.results.extend(results)
@@ -492,6 +517,8 @@ class ParameterOptimizer:
                       f"年化收益: {result['annual_return']:.2f}%, "
                       f"最大回撤: {result['max_drawdown']:.2f}%, "
                       f"综合评分: {result['score']:.2f}")
+            
+            _progress.advance(1, f"优化偏移天数: {offset}")
         
         # 保存结果
         self.results.extend(results)
@@ -505,195 +532,6 @@ class ParameterOptimizer:
         if results:
             best_result = max(results, key=lambda x: x['score'])
             logger.info(f"最优偏移天数: {best_result['config']['offset']}")
-            logger.info(f"综合评分: {best_result['score']:.2f}")
-            return best_result
-        
-        return None
-    
-    def optimize_pre_filter_factor(self, factor_name, param_range, rule_range, keep_condition_range):
-        """
-        优化前置过滤因子参数
-        
-        Parameters:
-        factor_name (str): 因子名称
-        param_range (list): 因子参数范围
-        rule_range (list): 过滤规则范围
-        keep_condition_range (list): keep_condition范围
-        """
-        logger.info(f"{'='*80}")
-        logger.info(f"开始优化前置过滤因子: {factor_name}")
-        logger.info(f"参数范围: {param_range}")
-        logger.info(f"规则范围: {rule_range}")
-        logger.info(f"Keep条件范围: {keep_condition_range}")
-        logger.info(f"{'='*80}")
-        
-        results = []
-        
-        for param in param_range:
-            for rule in rule_range:
-                for keep_condition in keep_condition_range:
-                    logger.info(f"测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
-                    
-                    # 更新前置过滤因子配置
-                    temp_config = self._create_temp_config()
-                    temp_config.factor_config['pre_filter_factors'] = [
-                        (factor_name, param, rule, keep_condition)
-                    ]
-                    
-                    config_params = {
-                        'holding_period': temp_config.holding_period,
-                        'max_holding_count': temp_config.max_holding_count,
-                        'reallocate_funds': temp_config.reallocate_funds,
-                        'offset': temp_config.offset_list[0] if temp_config.offset_list else 0,
-                        'factor_config': temp_config.factor_config,
-                    }
-                    
-                    result = self.run_backtest(config_params)
-                    
-                    if result:
-                        results.append(result)
-                        logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
-                              f"年化收益: {result['annual_return']:.2f}%, "
-                              f"最大回撤: {result['max_drawdown']:.2f}%, "
-                              f"综合评分: {result['score']:.2f}")
-        
-        # 保存结果
-        self.results.extend(results)
-        
-        # 绘制结果
-        self._plot_pre_filter_results(results, factor_name)
-        # 修复 2.3: 绘图后释放 capital_curve 内存
-        self._release_capital_curves(results)
-        
-        # 返回最优参数
-        if results:
-            best_result = max(results, key=lambda x: x['score'])
-            logger.info(f"最优前置过滤因子参数: {factor_name}")
-            logger.info(f"综合评分: {best_result['score']:.2f}")
-            return best_result
-        
-        return None
-    
-    def optimize_screening_factor(self, factor_name, param_range, weight_range):
-        """
-        优化筛选因子参数
-        
-        Parameters:
-        factor_name (str): 因子名称
-        param_range (list): 因子参数范围
-        weight_range (list): 因子权重范围
-        """
-        logger.info(f"{'='*80}")
-        logger.info(f"开始优化筛选因子: {factor_name}")
-        logger.info(f"参数范围: {param_range}")
-        logger.info(f"权重范围: {weight_range}")
-        logger.info(f"{'='*80}")
-        
-        results = []
-        
-        for param in param_range:
-            for weight in weight_range:
-                logger.info(f"测试参数组合: param={param}, weight={weight}")
-                
-                # 更新筛选因子配置
-                temp_config = self._create_temp_config()
-                temp_config.factor_config['screening_factors'] = [
-                    (factor_name, False, param, weight)
-                ]
-                
-                config_params = {
-                    'holding_period': temp_config.holding_period,
-                    'max_holding_count': temp_config.max_holding_count,
-                    'reallocate_funds': temp_config.reallocate_funds,
-                    'offset': temp_config.offset_list[0] if temp_config.offset_list else 0,
-                    'factor_config': temp_config.factor_config,
-                }
-                
-                result = self.run_backtest(config_params)
-                
-                if result:
-                    results.append(result)
-                    logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
-                          f"年化收益: {result['annual_return']:.2f}%, "
-                          f"最大回撤: {result['max_drawdown']:.2f}%, "
-                          f"综合评分: {result['score']:.2f}")
-        
-        # 保存结果
-        self.results.extend(results)
-        
-        # 绘制结果
-        self._plot_screening_factor_results(results, factor_name)
-        # 修复 2.3: 绘图后释放 capital_curve 内存
-        self._release_capital_curves(results)
-        
-        # 返回最优参数
-        if results:
-            best_result = max(results, key=lambda x: x['score'])
-            logger.info(f"最优筛选因子参数: {factor_name}")
-            logger.info(f"综合评分: {best_result['score']:.2f}")
-            return best_result
-        
-        return None
-    
-    def optimize_post_filter_factor(self, factor_name, param_range, rule_range, keep_condition_range):
-        """
-        优化后置过滤因子参数
-        
-        Parameters:
-        factor_name (str): 因子名称
-        param_range (list): 因子参数范围
-        rule_range (list): 过滤规则范围
-        keep_condition_range (list): keep_condition范围
-        """
-        logger.info(f"{'='*80}")
-        logger.info(f"开始优化后置过滤因子: {factor_name}")
-        logger.info(f"参数范围: {param_range}")
-        logger.info(f"规则范围: {rule_range}")
-        logger.info(f"Keep条件范围: {keep_condition_range}")
-        logger.info(f"{'='*80}")
-        
-        results = []
-        
-        for param in param_range:
-            for rule in rule_range:
-                for keep_condition in keep_condition_range:
-                    logger.info(f"测试参数组合: param={param}, rule={rule}, keep={keep_condition}")
-                    
-                    # 更新后置过滤因子配置
-                    temp_config = self._create_temp_config()
-                    temp_config.factor_config['post_filter_factors'] = [
-                        (factor_name, param, rule, keep_condition)
-                    ]
-                    
-                    config_params = {
-                        'holding_period': temp_config.holding_period,
-                        'max_holding_count': temp_config.max_holding_count,
-                        'reallocate_funds': temp_config.reallocate_funds,
-                        'offset': temp_config.offset_list[0] if temp_config.offset_list else 0,
-                        'factor_config': temp_config.factor_config,
-                    }
-                    
-                    result = self.run_backtest(config_params)
-                    
-                    if result:
-                        results.append(result)
-                        logger.info(f"  累计净值: {result['cumulative_net_value']:.2f}, "
-                              f"年化收益: {result['annual_return']:.2f}%, "
-                              f"最大回撤: {result['max_drawdown']:.2f}%, "
-                              f"综合评分: {result['score']:.2f}")
-        
-        # 保存结果
-        self.results.extend(results)
-        
-        # 绘制结果
-        self._plot_post_filter_results(results, factor_name)
-        # 修复 2.3: 绘图后释放 capital_curve 内存
-        self._release_capital_curves(results)
-        
-        # 返回最优参数
-        if results:
-            best_result = max(results, key=lambda x: x['score'])
-            logger.info(f"最优后置过滤因子参数: {factor_name}")
             logger.info(f"综合评分: {best_result['score']:.2f}")
             return best_result
         
@@ -987,213 +825,6 @@ class ParameterOptimizer:
         logger.info(f"图表已保存到: {filepath}")
         plt.close()
     
-    def _extract_pre_filter_param(self, config):
-        """安全提取前置过滤因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
-        factors = config.get('factor_config', {}).get('pre_filter_factors', [])
-        if factors and len(factors[0]) >= 2:
-            return factors[0][1]
-        return None
-
-    def _extract_screening_param(self, config):
-        """安全提取筛选因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
-        factors = config.get('factor_config', {}).get('screening_factors', [])
-        if factors and len(factors[0]) >= 3:
-            return factors[0][2]
-        return None
-
-    def _extract_screening_weight(self, config):
-        """安全提取筛选因子权重"""
-        factors = config.get('factor_config', {}).get('screening_factors', [])
-        if factors and len(factors[0]) >= 4:
-            return factors[0][3]
-        return None
-
-    def _extract_post_filter_param(self, config):
-        """安全提取后置过滤因子参数（修复 5.2: 替代脆弱的硬编码索引）"""
-        factors = config.get('factor_config', {}).get('post_filter_factors', [])
-        if factors and len(factors[0]) >= 2:
-            return factors[0][1]
-        return None
-
-    def _plot_pre_filter_results(self, results, factor_name):
-        """绘制前置过滤因子优化结果"""
-        if not results:
-            return
-
-        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
-        params = [self._extract_pre_filter_param(r['config']) for r in results]
-        scores = [r['score'] for r in results]
-        annual_returns = [r['annual_return'] for r in results]
-        max_drawdowns = [abs(r['max_drawdown']) for r in results]
-        
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-        fig.suptitle(f'前置过滤因子优化结果 - {factor_name}', fontsize=16, fontweight='bold')
-        
-        # 综合评分
-        axes[0, 0].bar(range(len(params)), scores, color='steelblue', alpha=0.7)
-        axes[0, 0].set_xlabel('参数组合')
-        axes[0, 0].set_ylabel('综合评分')
-        axes[0, 0].set_title('综合评分 vs 参数组合')
-        axes[0, 0].set_xticks(range(len(params)))
-        axes[0, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 0].grid(True, alpha=0.3)
-        
-        # 年化收益率
-        axes[0, 1].bar(range(len(params)), annual_returns, color='green', alpha=0.7)
-        axes[0, 1].set_xlabel('参数组合')
-        axes[0, 1].set_ylabel('年化收益率 (%)')
-        axes[0, 1].set_title('年化收益率 vs 参数组合')
-        axes[0, 1].set_xticks(range(len(params)))
-        axes[0, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 1].grid(True, alpha=0.3)
-        
-        # 最大回撤
-        axes[1, 0].bar(range(len(params)), max_drawdowns, color='red', alpha=0.7)
-        axes[1, 0].set_xlabel('参数组合')
-        axes[1, 0].set_ylabel('最大回撤 (%)')
-        axes[1, 0].set_title('最大回撤 vs 参数组合')
-        axes[1, 0].set_xticks(range(len(params)))
-        axes[1, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 0].grid(True, alpha=0.3)
-        
-        # 收益回撤比
-        profit_drawdown_ratio = [r['annual_return'] / abs(r['max_drawdown']) if r['max_drawdown'] != 0 else 0 for r in results]
-        axes[1, 1].bar(range(len(params)), profit_drawdown_ratio, color='purple', alpha=0.7)
-        axes[1, 1].set_xlabel('参数组合')
-        axes[1, 1].set_ylabel('收益回撤比')
-        axes[1, 1].set_title('收益回撤比 vs 参数组合')
-        axes[1, 1].set_xticks(range(len(params)))
-        axes[1, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 1].grid(True, alpha=0.3)
-        
-        plt.tight_layout()
-        
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f'param_search_pre_filter_{factor_name}_{timestamp}.png'
-        filepath = os.path.join(output_dir, filename)
-        plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        logger.info(f"图表已保存到: {filepath}")
-        plt.close()
-    
-    def _plot_screening_factor_results(self, results, factor_name):
-        """绘制筛选因子优化结果"""
-        if not results:
-            return
-        
-        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
-        params = [self._extract_screening_param(r['config']) for r in results]
-        scores = [r['score'] for r in results]
-        annual_returns = [r['annual_return'] for r in results]
-        max_drawdowns = [abs(r['max_drawdown']) for r in results]
-        
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-        fig.suptitle(f'筛选因子优化结果 - {factor_name}', fontsize=16, fontweight='bold')
-        
-        # 综合评分
-        axes[0, 0].bar(range(len(params)), scores, color='steelblue', alpha=0.7)
-        axes[0, 0].set_xlabel('参数组合')
-        axes[0, 0].set_ylabel('综合评分')
-        axes[0, 0].set_title('综合评分 vs 参数组合')
-        axes[0, 0].set_xticks(range(len(params)))
-        axes[0, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 0].grid(True, alpha=0.3)
-        
-        # 年化收益率
-        axes[0, 1].bar(range(len(params)), annual_returns, color='green', alpha=0.7)
-        axes[0, 1].set_xlabel('参数组合')
-        axes[0, 1].set_ylabel('年化收益率 (%)')
-        axes[0, 1].set_title('年化收益率 vs 参数组合')
-        axes[0, 1].set_xticks(range(len(params)))
-        axes[0, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 1].grid(True, alpha=0.3)
-        
-        # 最大回撤
-        axes[1, 0].bar(range(len(params)), max_drawdowns, color='red', alpha=0.7)
-        axes[1, 0].set_xlabel('参数组合')
-        axes[1, 0].set_ylabel('最大回撤 (%)')
-        axes[1, 0].set_title('最大回撤 vs 参数组合')
-        axes[1, 0].set_xticks(range(len(params)))
-        axes[1, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 0].grid(True, alpha=0.3)
-        
-        # 收益回撤比
-        profit_drawdown_ratio = [r['annual_return'] / abs(r['max_drawdown']) if r['max_drawdown'] != 0 else 0 for r in results]
-        axes[1, 1].bar(range(len(params)), profit_drawdown_ratio, color='purple', alpha=0.7)
-        axes[1, 1].set_xlabel('参数组合')
-        axes[1, 1].set_ylabel('收益回撤比')
-        axes[1, 1].set_title('收益回撤比 vs 参数组合')
-        axes[1, 1].set_xticks(range(len(params)))
-        axes[1, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 1].grid(True, alpha=0.3)
-        
-        plt.tight_layout()
-        
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f'param_search_screening_factor_{factor_name}_{timestamp}.png'
-        filepath = os.path.join(output_dir, filename)
-        plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        logger.info(f"图表已保存到: {filepath}")
-        plt.close()
-    
-    def _plot_post_filter_results(self, results, factor_name):
-        """绘制后置过滤因子优化结果"""
-        if not results:
-            return
-        
-        # 修复 5.2: 使用安全提取函数替代脆弱的硬编码索引
-        params = [self._extract_post_filter_param(r['config']) for r in results]
-        scores = [r['score'] for r in results]
-        annual_returns = [r['annual_return'] for r in results]
-        max_drawdowns = [abs(r['max_drawdown']) for r in results]
-        
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-        fig.suptitle(f'后置过滤因子优化结果 - {factor_name}', fontsize=16, fontweight='bold')
-        
-        # 综合评分
-        axes[0, 0].bar(range(len(params)), scores, color='steelblue', alpha=0.7)
-        axes[0, 0].set_xlabel('参数组合')
-        axes[0, 0].set_ylabel('综合评分')
-        axes[0, 0].set_title('综合评分 vs 参数组合')
-        axes[0, 0].set_xticks(range(len(params)))
-        axes[0, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 0].grid(True, alpha=0.3)
-        
-        # 年化收益率
-        axes[0, 1].bar(range(len(params)), annual_returns, color='green', alpha=0.7)
-        axes[0, 1].set_xlabel('参数组合')
-        axes[0, 1].set_ylabel('年化收益率 (%)')
-        axes[0, 1].set_title('年化收益率 vs 参数组合')
-        axes[0, 1].set_xticks(range(len(params)))
-        axes[0, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[0, 1].grid(True, alpha=0.3)
-        
-        # 最大回撤
-        axes[1, 0].bar(range(len(params)), max_drawdowns, color='red', alpha=0.7)
-        axes[1, 0].set_xlabel('参数组合')
-        axes[1, 0].set_ylabel('最大回撤 (%)')
-        axes[1, 0].set_title('最大回撤 vs 参数组合')
-        axes[1, 0].set_xticks(range(len(params)))
-        axes[1, 0].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 0].grid(True, alpha=0.3)
-        
-        # 收益回撤比
-        profit_drawdown_ratio = [r['annual_return'] / abs(r['max_drawdown']) if r['max_drawdown'] != 0 else 0 for r in results]
-        axes[1, 1].bar(range(len(params)), profit_drawdown_ratio, color='purple', alpha=0.7)
-        axes[1, 1].set_xlabel('参数组合')
-        axes[1, 1].set_ylabel('收益回撤比')
-        axes[1, 1].set_title('收益回撤比 vs 参数组合')
-        axes[1, 1].set_xticks(range(len(params)))
-        axes[1, 1].set_xticklabels([str(p) for p in params], rotation=45)
-        axes[1, 1].grid(True, alpha=0.3)
-        
-        plt.tight_layout()
-        
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f'param_search_post_filter_{factor_name}_{timestamp}.png'
-        filepath = os.path.join(output_dir, filename)
-        plt.savefig(filepath, dpi=300, bbox_inches='tight')
-        logger.info(f"图表已保存到: {filepath}")
-        plt.close()
     
     def save_results_to_csv(self):
         """保存所有优化结果到CSV文件"""
@@ -1345,6 +976,25 @@ def main(config_module=None):
     logger.info("参数迭代搜索程序")
     logger.info("="*80)
 
+    # 计算总迭代次数
+    total_iterations = 0
+
+    if OPT_HOLDING_PERIOD:
+        total_iterations += len(HOLDING_PERIOD_RANGE)
+
+    if OPT_MAX_HOLDING_COUNT:
+        total_iterations += len(MAX_HOLDING_COUNT_RANGE)
+
+    if OPT_REALLOCATE_FUNDS:
+        total_iterations += 2
+
+    if OPT_OFFSET_LIST:
+        total_iterations += len(OFFSET_RANGE)
+
+    logger.info(f"预计总迭代次数: {total_iterations}")
+    _progress.set_total(total_iterations)
+    _progress.update(0, total_iterations, "初始化")
+
     # 创建优化器
     optimizer = ParameterOptimizer(config_module)
 
@@ -1365,39 +1015,15 @@ def main(config_module=None):
         if OPT_OFFSET_LIST:
             optimizer.optimize_offset_list(OFFSET_RANGE)
 
-        # 5. 优化前置过滤因子
-        if OPT_PRE_FILTER:
-            optimizer.optimize_pre_filter_factor(
-                factor_name=PRE_FILTER_CONFIG['factor_name'],
-                param_range=PRE_FILTER_CONFIG['param_range'],
-                rule_range=PRE_FILTER_CONFIG['rule_range'],
-                keep_condition_range=PRE_FILTER_CONFIG['keep_condition_range']
-            )
-
-        # 6. 优化筛选因子
-        if OPT_SCREENING_FACTOR:
-            optimizer.optimize_screening_factor(
-                factor_name=SCREENING_FACTOR_CONFIG['factor_name'],
-                param_range=SCREENING_FACTOR_CONFIG['param_range'],
-                weight_range=SCREENING_FACTOR_CONFIG['weight_range']
-            )
-
-        # 7. 优化后置过滤因子
-        if OPT_POST_FILTER:
-            optimizer.optimize_post_filter_factor(
-                factor_name=POST_FILTER_CONFIG['factor_name'],
-                param_range=POST_FILTER_CONFIG['param_range'],
-                rule_range=POST_FILTER_CONFIG['rule_range'],
-                keep_condition_range=POST_FILTER_CONFIG['keep_condition_range']
-            )
-
         # 保存结果
+        _progress.update(total_iterations, total_iterations, "保存结果")
         logger.info("" + "="*80)
         logger.info("保存优化结果")
         logger.info("="*80)
         optimizer.save_results_to_csv()
         optimizer.generate_report()
 
+        _progress.update(total_iterations, total_iterations, "完成")
         logger.info("" + "="*80)
         logger.info("参数优化完成")
         logger.info("="*80)

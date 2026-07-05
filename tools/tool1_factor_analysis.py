@@ -48,7 +48,7 @@ class FactorAnalyzer:
         """
         self.config = config_obj if config_obj else config
         self.factor_data = None
-        self.output_dir = Path('data/因子分析结果')
+        self.output_dir = Path('data/tool1结果')
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
         # 获取因子配置
