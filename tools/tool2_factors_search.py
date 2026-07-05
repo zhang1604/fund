@@ -9,6 +9,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 import sys
+import json
 import logging
 import importlib
 import shutil
@@ -225,13 +226,13 @@ class SimpleFactorOptimizer:
         dict: 评估结果，失败返回 None
         """
         # 检查停止信号：UI 点击"结束运行"时立即返回
-        if _stop_event is not None and _stop_event.is_set():
+        if _should_stop():
             return None
-        
+
         # 检查暂停信号：UI 点击"暂停运行"时阻塞等待
         if _pause_event is not None and not _pause_event.is_set():
             while not _pause_event.is_set():
-                if _stop_event is not None and _stop_event.is_set():
+                if _should_stop():
                     return None
                 time.sleep(0.3)
         
@@ -240,31 +241,38 @@ class SimpleFactorOptimizer:
         # 尝试进行评估，如果中途被中断也更新一次进度
         _iteration_done = [False]
 
-        # 修复：仅使用当前测试的因子，不包含 config.py 中的原有因子
-        trial_screening = []
-        trial_pre_filter = []
-        trial_post_filter = []
+        # 根据因子组合模式构建 trial 配置
+        # override: 仅使用当前测试的因子（覆盖 config）
+        # union: 与 config.py 原有因子取并集
+        if FACTOR_COMBINE_MODE == 'union':
+            trial_screening = list(self.original_config['screening_factors'])
+            trial_pre_filter = list(self.original_config['pre_filter_factors'])
+            trial_post_filter = list(self.original_config['post_filter_factors'])
+        else:
+            trial_screening = []
+            trial_pre_filter = []
+            trial_post_filter = []
 
         factor_col_name = None
 
         try:
             # 构建本 trial 的因子配置（仅作用于局部副本，不碰全局）
             if self.factor_type == 'screening':
-                trial_screening = [
+                trial_screening.append(
                     (factor_name, self.ascending, factor_param, 1.0)
-                ]
+                )
             elif self.factor_type == 'pre_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("前置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                trial_pre_filter = [
+                trial_pre_filter.append(
                     (factor_name, factor_param, filter_rule, keep_condition)
-                ]
+                )
             elif self.factor_type == 'post_filter':
                 if filter_rule is None or keep_condition is None:
                     raise ValueError("后置过滤因子需要提供 filter_rule 和 keep_condition 参数")
-                trial_post_filter = [
+                trial_post_filter.append(
                     (factor_name, factor_param, filter_rule, keep_condition)
-                ]
+                )
 
             # 增量计算因子列（纯内存，无磁盘 I/O）
             factor_col_name = _compute_factor_incremental(fund_data, factor_name, factor_param)
@@ -279,7 +287,7 @@ class SimpleFactorOptimizer:
             offset = getattr(self.config, 'offset_list', [0])
             offset_val = offset[0] if isinstance(offset, list) and offset else 0
             # 回测前再次检查停止信号（避免无谓的长回测）
-            if _stop_event is not None and _stop_event.is_set():
+            if _should_stop():
                 logger.info(f"回测前检测到停止信号，跳过参数 {factor_param}")
                 return None
             capital_df, _ = calculate_capital_growth(
@@ -289,7 +297,7 @@ class SimpleFactorOptimizer:
                 verbose=False,
             )
             # 回测后检查停止信号
-            if _stop_event is not None and _stop_event.is_set():
+            if _should_stop():
                 logger.info(f"回测后检测到停止信号，丢弃结果（参数 {factor_param}）")
                 return None
 
@@ -588,7 +596,7 @@ OUTPUT_DIR = str(Path(__file__).resolve().parent.parent / 'data' / 'tool2结果'
 
 
 class Tool2Progress:
-    """线程安全的进度追踪器，供 UI 轮询读取。"""
+    """线程安全的进度追踪器，供 UI 轮询读取。支持写入进度文件供子进程模式使用。"""
     def __init__(self):
         import threading
         self._lock = threading.Lock()
@@ -601,6 +609,7 @@ class Tool2Progress:
         with self._lock:
             self._total = total
             self._current = 0
+        self._write_file()
 
     def advance(self, count: int = 1, stage: str = ''):
         """推进进度。"""
@@ -608,15 +617,28 @@ class Tool2Progress:
             self._current += count
             if stage:
                 self._stage = stage
+        self._write_file()
 
     def get(self) -> tuple[int, int, str]:
         """返回 (current, total, stage)。"""
         with self._lock:
             return (self._current, self._total, self._stage)
 
+    def _write_file(self):
+        if not PROGRESS_FILE:
+            return
+        try:
+            with open(PROGRESS_FILE, 'w', encoding='utf-8') as f:
+                json.dump({'current': self._current, 'total': self._total, 'stage': self._stage}, f)
+        except Exception:
+            pass
+
 
 _progress = Tool2Progress()
 
+# 子进程模式下的进度文件和停止文件路径（UI 设置）
+PROGRESS_FILE = ''
+STOP_FILE = ''
 
 _stop_event = None
 _pause_event = None
@@ -628,12 +650,24 @@ def set_control_events(stop_event=None, pause_event=None):
     _pause_event = pause_event
 
 
+def _should_stop():
+    """检查是否应停止（支持线程事件和文件标志两种机制）。"""
+    if _stop_event is not None and _stop_event.is_set():
+        return True
+    if STOP_FILE and os.path.exists(STOP_FILE):
+        return True
+    return False
+
+
 def get_progress() -> tuple[int, int, str]:
     """供 UI 轮询读取进度。"""
     return _progress.get()
 
 # 开关：True=过滤因子优化（区域1），False=筛选因子优化（区域2）
 ENABLE_FILTER_OPTIMIZATION = True
+
+# 因子组合模式：'override'=覆盖config因子（仅测试选中因子），'union'=与config因子取并集
+FACTOR_COMBINE_MODE = 'override'
 
 # ---- 区域1：过滤因子配置 ----
 FILTER_FACTOR_NAMES = ['MaxDrawdown', 'Drawdown']
@@ -657,7 +691,11 @@ def main():
     
     也支持从环境变量读取参数（以 TOOL2_ 为前缀），用于 subprocess 模式。
     """
-    global OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FILTER_FACTOR_NAMES, FILTER_PARAM_VALUES, FILTER_RULES, FILTER_KEEP_CONDITIONS, FILTER_FACTOR_TYPES, SCREENING_FACTOR_NAMES, SCREENING_PARAM_VALUES, SCREENING_ASCENDING
+    global OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FACTOR_COMBINE_MODE, \
+           FILTER_FACTOR_NAMES, FILTER_PARAM_VALUES, FILTER_RULES, \
+           FILTER_KEEP_CONDITIONS, FILTER_FACTOR_TYPES, \
+           SCREENING_FACTOR_NAMES, SCREENING_PARAM_VALUES, SCREENING_ASCENDING, \
+           PROGRESS_FILE, STOP_FILE
     
     if os.environ.get('TOOL2_OUTPUT_DIR'):
         OUTPUT_DIR = os.environ['TOOL2_OUTPUT_DIR']
@@ -695,6 +733,15 @@ def main():
     if os.environ.get('TOOL2_SCREENING_ASCENDING'):
         SCREENING_ASCENDING = [x.strip().lower() == 'true' for x in os.environ['TOOL2_SCREENING_ASCENDING'].split(',')]
     
+    if os.environ.get('TOOL2_FACTOR_COMBINE_MODE'):
+        FACTOR_COMBINE_MODE = os.environ['TOOL2_FACTOR_COMBINE_MODE']
+    
+    if os.environ.get('TOOL2_PROGRESS_FILE'):
+        PROGRESS_FILE = os.environ['TOOL2_PROGRESS_FILE']
+    
+    if os.environ.get('TOOL2_STOP_FILE'):
+        STOP_FILE = os.environ['TOOL2_STOP_FILE']
+    
     # 修复：因子名称格式转换 - 将 Alpha_XXX 转换为 Alpha_factors.Alpha_XXX
     def _normalize_factor_name(name):
         if name.startswith('Alpha_') and not name.startswith('Alpha_factors.'):
@@ -706,6 +753,9 @@ def main():
     
     # 确保输出目录存在
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+    combine_desc = '与config因子取并集' if FACTOR_COMBINE_MODE == 'union' else '覆盖config因子'
+    logger.info(f"因子组合模式: {combine_desc}")
 
     if ENABLE_FILTER_OPTIMIZATION:
         eff_filter_factor_names = FILTER_FACTOR_NAMES
@@ -761,13 +811,13 @@ def main():
                 for factor_type in eff_filter_factor_types:
                     for keep_condition in eff_filter_keep_conditions:
                         for filter_rule in eff_filter_rules:
-                            if _stop_event is not None and _stop_event.is_set():
+                            if _should_stop():
                                 logger.info("检测到停止信号，终止优化")
                                 return
-                            
+
                             if _pause_event is not None:
                                 _pause_event.wait()
-                                if _stop_event is not None and _stop_event.is_set():
+                                if _should_stop():
                                     logger.info("检测到停止信号，终止优化")
                                     return
 
@@ -793,7 +843,7 @@ def main():
                             all_results.append(results_df)
 
                             # evaluate_single_factor 内部已自动更新进度，此处无需 advance
-                            if _stop_event is not None and _stop_event.is_set():
+                            if _should_stop():
                                 logger.info("检测到停止信号，终止优化")
                                 return
         else:
@@ -804,13 +854,13 @@ def main():
 
             for factor_name in eff_screening_factor_names:
                 for ascending in eff_screening_ascending:
-                    if _stop_event is not None and _stop_event.is_set():
+                    if _should_stop():
                         logger.info("检测到停止信号，终止优化")
                         return
-                    
+
                     if _pause_event is not None:
                         _pause_event.wait()
-                        if _stop_event is not None and _stop_event.is_set():
+                        if _should_stop():
                             logger.info("检测到停止信号，终止优化")
                             return
 
@@ -835,7 +885,7 @@ def main():
                     results_df['factor_type'] = 'screening'
                     all_results.append(results_df)
 
-                    if _stop_event is not None and _stop_event.is_set():
+                    if _should_stop():
                         logger.info("检测到停止信号，终止优化")
                         return
 

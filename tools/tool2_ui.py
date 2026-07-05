@@ -3,6 +3,7 @@
 
 import sys
 import os
+import subprocess
 import time as time_module
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +18,6 @@ matplotlib.use('Agg')
 import streamlit as st
 
 from tools import ui_common
-from tools import tool2_factors_search as tool2
 
 MAX_LOG_LINES = 500
 LOG_DISPLAY_HEIGHT = 400
@@ -32,6 +32,11 @@ TOOL2_FILE_ORDER = [
 ]
 
 
+def _is_subprocess(state):
+    """判断当前运行状态是否为子进程模式。"""
+    return state is not None and isinstance(state.get('thread'), subprocess.Popen)
+
+
 def main():
     st.title("Tool2 因子参数搜索")
 
@@ -39,54 +44,56 @@ def main():
 
     if state is not None and state.get('running'):
         log_capture = state['log_capture']
-        thread = state['thread']
-        stop_event = st.session_state.get('tool2_stop_event')
-        pause_event = st.session_state.get('tool2_pause_event')
-        is_paused = pause_event is not None and not pause_event.is_set()
+        process = state['thread']
+        is_sub = _is_subprocess(state)
+        progress_file = st.session_state.get('tool2_progress_file', '')
+        stop_file = st.session_state.get('tool2_stop_file', '')
 
-        col1, col2, col3 = st.columns(3)
+        col1, col2 = st.columns(2)
         with col1:
-            if st.button("⏸️ 暂停运行" if not is_paused else "▶️ 继续运行", key="pause_tool2"):
-                if pause_event is not None:
-                    if is_paused:
+            if st.button("⏹️ 结束运行", key="stop_tool2"):
+                if is_sub:
+                    ui_common.kill_subprocess(process, stop_file, progress_file)
+                else:
+                    stop_event = st.session_state.get('tool2_stop_event')
+                    pause_event = st.session_state.get('tool2_pause_event')
+                    if stop_event is not None:
+                        stop_event.set()
+                    if pause_event is not None:
                         pause_event.set()
-                    else:
-                        pause_event.clear()
+                    if process is not None and process.is_alive():
+                        process.join(timeout=10)
+                # 清理
+                ui_common.clear_run_state()
+                for key in ['tool2_stop_event', 'tool2_pause_event',
+                            'tool2_progress_file', 'tool2_stop_file']:
+                    st.session_state.pop(key, None)
                 st.rerun()
         with col2:
-            if st.button("⏹️ 结束运行", key="stop_tool2"):
-                if stop_event is not None:
-                    stop_event.set()
-                if pause_event is not None:
-                    pause_event.set()
-                # 等待线程退出（最多 10 秒）
-                if thread is not None and thread.is_alive():
-                    thread.join(timeout=10)
-                # 强制清理状态
-                tool2._progress.set_total(0)
-                tool2._stop_event = None
-                tool2._pause_event = None
-                ui_common.clear_run_state()
-                st.session_state.pop('tool2_stop_event', None)
-                st.session_state.pop('tool2_pause_event', None)
-                st.rerun()
-        with col3:
             if st.button("🔄 重新开始", key="restart_tool2"):
-                if stop_event is not None:
-                    stop_event.set()
-                if pause_event is not None:
-                    pause_event.set()
-                if thread is not None and thread.is_alive():
-                    thread.join(timeout=10)
-                tool2._progress.set_total(0)
-                tool2._stop_event = None
-                tool2._pause_event = None
+                if is_sub:
+                    ui_common.kill_subprocess(process, stop_file, progress_file)
+                else:
+                    stop_event = st.session_state.get('tool2_stop_event')
+                    pause_event = st.session_state.get('tool2_pause_event')
+                    if stop_event is not None:
+                        stop_event.set()
+                    if pause_event is not None:
+                        pause_event.set()
+                    if process is not None and process.is_alive():
+                        process.join(timeout=10)
                 ui_common.clear_run_state()
-                st.session_state.pop('tool2_stop_event', None)
-                st.session_state.pop('tool2_pause_event', None)
+                for key in ['tool2_stop_event', 'tool2_pause_event',
+                            'tool2_progress_file', 'tool2_stop_file']:
+                    st.session_state.pop(key, None)
                 st.rerun()
 
-        current, total, stage = tool2.get_progress()
+        # 进度条
+        if is_sub and progress_file:
+            current, total, stage = ui_common.read_progress_file(progress_file)
+        else:
+            from tools import tool2_factors_search as tool2
+            current, total, stage = tool2.get_progress()
         if total > 0:
             pct = min(current / total, 1.0)
             st.progress(pct, text=f"迭代 {current} / {total}")
@@ -103,13 +110,32 @@ def main():
             key=f'tool2_log_{int(time_module.time())}',
         )
 
-        if thread.is_alive():
-            status = "⏸️ 已暂停" if is_paused else "⏳ 正在运行中"
-            st.info(f"{status}，日志每 2 秒自动刷新...")
+        # 判断是否仍在运行
+        if is_sub:
+            still_running = (process.poll() is None)
+        else:
+            still_running = process.is_alive()
+
+        if still_running:
+            st.info("⏳ 正在运行中，日志每 2 秒自动刷新...")
             time_module.sleep(2)
             st.rerun()
         else:
+            # 清理临时文件
+            if progress_file and os.path.exists(progress_file):
+                try:
+                    os.remove(progress_file)
+                except Exception:
+                    pass
+            if stop_file and os.path.exists(stop_file):
+                try:
+                    os.remove(stop_file)
+                except Exception:
+                    pass
             ui_common.clear_run_state()
+            for key in ['tool2_stop_event', 'tool2_pause_event',
+                        'tool2_progress_file', 'tool2_stop_file']:
+                st.session_state.pop(key, None)
             st.success(f"✅ {state['tool_name']} 运行完成！")
             st.subheader("结果文件")
             ui_common.display_results_ordered(
@@ -153,6 +179,15 @@ def main():
         )
         enable_filter = (mode == "过滤因子优化")
 
+        combine_mode = st.radio(
+            "因子组合模式",
+            options=["覆盖config因子", "与config因子取并集"],
+            index=0,
+            help="覆盖=仅测试选中因子，不使用config中的因子；并集=选中因子与config因子组合测试",
+            key='tool2_combine_mode',
+        )
+        combine_mode_val = 'override' if combine_mode == "覆盖config因子" else 'union'
+
         output_name = st.text_input(
             "输出目录名",
             value="ui_run",
@@ -182,11 +217,17 @@ def main():
                 if 'pre_filter' in factor_types_preview:
                     overlap_pf = [f for f in filter_factors if f in config_pf]
                     if overlap_pf:
-                        st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（将覆盖 config 配置）")
+                        if combine_mode_val == 'override':
+                            st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（覆盖模式下将替换 config 配置）")
+                        else:
+                            st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（并集模式下将同时使用）")
                 if 'post_filter' in factor_types_preview:
                     overlap_postf = [f for f in filter_factors if f in config_postf]
                     if overlap_postf:
-                        st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（将覆盖 config 配置）")
+                        if combine_mode_val == 'override':
+                            st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（覆盖模式下将替换 config 配置）")
+                        else:
+                            st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（并集模式下将同时使用）")
 
             col1, col2, col3 = st.columns(3)
             with col1:
@@ -244,9 +285,15 @@ def main():
             if screening_factors:
                 overlap_sf = [f for f in screening_factors if f in config_sf]
                 if overlap_sf:
-                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（将覆盖 config 配置）")
+                    if combine_mode_val == 'override':
+                        st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（覆盖模式下将替换 config 配置）")
+                    else:
+                        st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（并集模式下将同时使用）")
                 else:
-                    st.caption("☑️ 选中因子均不在 config.py 中（将与 config 因子合并搜索）")
+                    if combine_mode_val == 'union':
+                        st.caption("☑️ 选中因子将与 config 因子合并搜索")
+                    else:
+                        st.caption("☑️ 仅测试选中因子，不使用 config 因子")
 
             col1, col2, col3 = st.columns(3)
             with col1:
@@ -269,33 +316,43 @@ def main():
         if st.button("🚀 运行因子参数搜索", type="primary", key="run_tool2"):
             os.makedirs(results_dir, exist_ok=True)
 
-            tool2.OUTPUT_DIR = results_dir
-            tool2.ENABLE_FILTER_OPTIMIZATION = enable_filter
+            # 构建环境变量
+            env_vars = {
+                'TOOL2_OUTPUT_DIR': results_dir,
+                'TOOL2_ENABLE_FILTER_OPTIMIZATION': '1' if enable_filter else '0',
+                'TOOL2_FACTOR_COMBINE_MODE': combine_mode_val,
+            }
 
             if enable_filter:
-                tool2.FILTER_FACTOR_NAMES = filter_factors
-                tool2.FILTER_PARAM_VALUES = list(range(param_start, param_stop + 1, param_step))
-                tool2.FILTER_RULES = filter_rules + [x.strip() for x in custom_rules.split(',') if x.strip()]
-                tool2.FILTER_KEEP_CONDITIONS = keep_conditions
-                tool2.FILTER_FACTOR_TYPES = factor_types
+                env_vars['TOOL2_FILTER_FACTOR_NAMES'] = ','.join(filter_factors)
+                env_vars['TOOL2_FILTER_PARAM_START'] = str(param_start)
+                env_vars['TOOL2_FILTER_PARAM_STOP'] = str(param_stop)
+                env_vars['TOOL2_FILTER_PARAM_STEP'] = str(param_step)
+                env_vars['TOOL2_FILTER_RULES'] = ','.join(
+                    filter_rules + [x.strip() for x in custom_rules.split(',') if x.strip()]
+                )
+                env_vars['TOOL2_FILTER_KEEP_CONDITIONS'] = ','.join(
+                    str(c) for c in keep_conditions
+                )
+                env_vars['TOOL2_FILTER_FACTOR_TYPES'] = ','.join(factor_types)
             else:
-                tool2.SCREENING_FACTOR_NAMES = screening_factors
-                tool2.SCREENING_PARAM_VALUES = list(range(sparam_start, sparam_stop + 1, sparam_step))
-                tool2.SCREENING_ASCENDING = ascending
+                env_vars['TOOL2_SCREENING_FACTOR_NAMES'] = ','.join(screening_factors)
+                env_vars['TOOL2_SCREENING_PARAM_START'] = str(sparam_start)
+                env_vars['TOOL2_SCREENING_PARAM_STOP'] = str(sparam_stop)
+                env_vars['TOOL2_SCREENING_PARAM_STEP'] = str(sparam_step)
+                env_vars['TOOL2_SCREENING_ASCENDING'] = ','.join(str(a) for a in ascending)
 
-            def _run_tool2():
-                tool2.main()
+            script_path = str(PROJECT_ROOT / 'tools' / 'tool2_factors_search.py')
+            process, log_capture, reader_thread, progress_file, stop_file = \
+                ui_common.run_subprocess_with_control(
+                    script_path=script_path,
+                    env_vars=env_vars,
+                    tool_name="Tool2 因子参数搜索",
+                    results_dir=results_dir,
+                )
 
-            thread, log_capture, pause_event, stop_event = ui_common.run_tool_with_control(
-                target_func=_run_tool2,
-                logger_names=['tool2_factors_search'],
-                tool_name="Tool2 因子参数搜索",
-                results_dir=results_dir,
-            )
-            
-            st.session_state['tool2_stop_event'] = stop_event
-            st.session_state['tool2_pause_event'] = pause_event
-            tool2.set_control_events(stop_event=stop_event, pause_event=pause_event)
+            st.session_state['tool2_progress_file'] = progress_file
+            st.session_state['tool2_stop_file'] = stop_file
 
             st.rerun()
 

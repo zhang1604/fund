@@ -304,6 +304,126 @@ def run_tool_with_control(
     return thread, log_capture, pause_event, stop_event
 
 
+def run_subprocess_with_control(
+    script_path: str,
+    env_vars: dict,
+    tool_name: str,
+    results_dir: str,
+    progress_file: str = '',
+    stop_file: str = '',
+) -> tuple[subprocess.Popen, LogCapture, threading.Thread, str, str]:
+    """在 subprocess 中运行工具脚本，支持日志捕获和进程杀死。
+
+    Parameters:
+        script_path: 工具脚本路径
+        env_vars: 传递给子进程的环境变量
+        tool_name: 工具显示名
+        results_dir: 结果输出目录绝对路径
+        progress_file: 进度文件路径（子进程写入，UI 读取）
+        stop_file: 停止标志文件路径（UI 写入，子进程检测）
+
+    Returns:
+        (process, log_capture, reader_thread, progress_file, stop_file)
+    """
+    import tempfile, json
+
+    if not progress_file:
+        fd, progress_file = tempfile.mkstemp(suffix='.json', prefix='tool2_progress_')
+        os.close(fd)
+    if not stop_file:
+        fd, stop_file = tempfile.mkstemp(suffix='.flag', prefix='tool2_stop_')
+        os.close(fd)
+        os.remove(stop_file)  # 删除空文件，仅保留路径
+
+    log_capture = LogCapture()
+    log_capture.lines.append(f"[{datetime.now():%H:%M:%S}] 启动 {tool_name} (subprocess)...")
+
+    env = os.environ.copy()
+    env.update(env_vars)
+    env['TOOL2_PROGRESS_FILE'] = progress_file
+    env['TOOL2_STOP_FILE'] = stop_file
+    env['PYTHONIOENCODING'] = 'utf-8'
+    env['PYTHONUTF8'] = '1'
+
+    process = subprocess.Popen(
+        [sys.executable, script_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        bufsize=1,
+        universal_newlines=True,
+        env=env,
+        cwd=str(PROJECT_ROOT),
+    )
+
+    def _reader():
+        try:
+            for line in process.stdout:
+                line = line.rstrip('\n\r')
+                if line:
+                    log_capture.write(line)
+        except Exception:
+            pass
+
+    reader_thread = threading.Thread(target=_reader, daemon=True, name=f"tool_reader_{tool_name}")
+    reader_thread.start()
+
+    _tool_lock.acquire()
+
+    global _current_thread, _current_log_capture, _current_tool_name, _current_results_dir
+    _current_thread = process
+    _current_log_capture = log_capture
+    _current_tool_name = tool_name
+    _current_results_dir = results_dir
+
+    # Watcher: 子进程结束后释放锁
+    def _watcher():
+        process.wait()
+        reader_thread.join(timeout=5)
+        try:
+            _tool_lock.release()
+        except RuntimeError:
+            pass
+        log_capture.write(f"[{datetime.now():%H:%M:%S}] {tool_name} 结束。")
+
+    watcher_thread = threading.Thread(target=_watcher, daemon=True, name=f"tool_watcher_{tool_name}")
+    watcher_thread.start()
+
+    return process, log_capture, reader_thread, progress_file, stop_file
+
+
+def kill_subprocess(process: subprocess.Popen, stop_file: str = '', progress_file: str = ''):
+    """强制终止子进程并清理临时文件。"""
+    try:
+        process.kill()
+        process.wait(timeout=5)
+    except Exception:
+        pass
+    if stop_file and os.path.exists(stop_file):
+        try:
+            os.remove(stop_file)
+        except Exception:
+            pass
+    if progress_file and os.path.exists(progress_file):
+        try:
+            os.remove(progress_file)
+        except Exception:
+            pass
+
+
+def read_progress_file(progress_file: str) -> tuple[int, int, str]:
+    """读取子进程写入的进度文件。"""
+    try:
+        import json
+        with open(progress_file, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            return data.get('current', 0), data.get('total', 0), data.get('stage', '')
+    except Exception:
+        return 0, 0, ''
+
+
 def stop_tool(thread: threading.Thread, stop_event: threading.Event):
     """停止运行中的工具线程。"""
     stop_event.set()
