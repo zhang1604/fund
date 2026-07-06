@@ -30,7 +30,7 @@ import config
 from program.step1_prepare_data import prepare_data
 from program.step2_calculate_factors import load_from_hdf, calc_factors
 from program.step4_simulate_performance import evaluate_strategy_detailed
-from program.utils.capital_growth import calculate_capital_growth
+from program.utils.capital_growth import calculate_capital_growth, optimize_fund_data_index, build_slim_fund_data
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Arial Unicode MS', 'DejaVu Sans']
@@ -96,11 +96,12 @@ def _compute_factor_incremental(fund_data, factor_name, factor_param):
             continue
         try:
             fund_data[symbol] = signal_func(df, factor_param, factor_col_name)
-            fund_data[symbol][factor_col_name] = fund_data[symbol][factor_col_name].fillna(0)
+            # P1-4: 不再 fillna(0)，保留 NaN 与回测 delete_pre_filter 语义一致
+            # （NaN 在排序时被排除；填 0 会被当作"低值"参与排序，扭曲选股）
         except Exception as e:
             logger.warning(f"计算因子 {factor_name} 时基金 {symbol} 出错: {e}")
             if factor_col_name not in fund_data[symbol].columns:
-                fund_data[symbol][factor_col_name] = 0
+                fund_data[symbol][factor_col_name] = np.nan
 
     return factor_col_name
 
@@ -190,6 +191,9 @@ class SimpleFactorOptimizer:
             shutil.copy2(self._cache_file, self._cache_backup)
             logger.info(f"已备份 HDF 缓存 → {self._cache_backup}")
 
+        # P1-1: 设置 DatetimeIndex，让回测调仓日过滤走 searchsorted 快路径（O(log n)）
+        # 原实现未设置索引，每个调仓日对每只基金走 df[df['date']<date].copy() O(n) 全扫描
+        optimize_fund_data_index(fund_data)
         logger.info(f"数据加载完成，共 {len(fund_data)} 只基金")
         return fund_data
 
@@ -242,16 +246,21 @@ class SimpleFactorOptimizer:
         _iteration_done = [False]
 
         # 根据因子组合模式构建 trial 配置
-        # override: 仅使用当前测试的因子（覆盖 config）
+        # override: 仅覆盖同类因子中的同名项，保留 config 中其他因子
         # union: 与 config.py 原有因子取并集
-        if FACTOR_COMBINE_MODE == 'union':
-            trial_screening = list(self.original_config['screening_factors'])
-            trial_pre_filter = list(self.original_config['pre_filter_factors'])
-            trial_post_filter = list(self.original_config['post_filter_factors'])
-        else:
-            trial_screening = []
-            trial_pre_filter = []
-            trial_post_filter = []
+        # P2-3: 合并两个分支的重复初始化，override 仅多一步"移除同名因子"
+        trial_screening = list(self.original_config['screening_factors'])
+        trial_pre_filter = list(self.original_config['pre_filter_factors'])
+        trial_post_filter = list(self.original_config['post_filter_factors'])
+        if FACTOR_COMBINE_MODE == 'override':
+            # override: 移除同类同名因子后再 append，避免重复（覆盖语义）
+            if self.factor_type == 'screening':
+                trial_screening = [f for f in trial_screening if f[0] != factor_name]
+            elif self.factor_type == 'pre_filter':
+                trial_pre_filter = [f for f in trial_pre_filter if f[0] != factor_name]
+            elif self.factor_type == 'post_filter':
+                trial_post_filter = [f for f in trial_post_filter if f[0] != factor_name]
+        # union 模式: 直接 append 形成并集（不移除）
 
         factor_col_name = None
 
@@ -290,10 +299,12 @@ class SimpleFactorOptimizer:
             if _should_stop():
                 logger.info(f"回测前检测到停止信号，跳过参数 {factor_param}")
                 return None
+            # P1-2: 列裁剪，避免回测热循环 .copy() 复制全部因子列
+            slim_fund_data = build_slim_fund_data(fund_data, trial_config.factor_config)
             capital_df, _ = calculate_capital_growth(
                 trial_config,
                 offset=offset_val,
-                fund_data=fund_data,
+                fund_data=slim_fund_data,
                 verbose=False,
             )
             # 回测后检查停止信号
@@ -331,6 +342,8 @@ class SimpleFactorOptimizer:
 
         except Exception as e:
             logger.exception(f"评估因子 {factor_name} (参数={factor_param}) 时发生错误")
+            # P1-3: 异常路径也推进进度，避免进度条卡住、total_iterations 与实际不符
+            _progress.advance(1, f"{factor_name} 参数={factor_param} (异常)")
             return None
 
         finally:
@@ -603,35 +616,59 @@ class Tool2Progress:
         self._current = 0
         self._total = 0
         self._stage = ''
+        # P2-4: 节流参数，避免每次 advance 都写文件（高频 I/O 影响性能）
+        self._last_write_time = 0.0
+        self._last_write_current = -1
+        self._write_interval = 1.0  # 最小写入间隔（秒）
 
     def set_total(self, total: int):
         """设置总迭代次数。"""
         with self._lock:
             self._total = total
             self._current = 0
-        self._write_file()
+        self._write_file(force=True)
 
     def advance(self, count: int = 1, stage: str = ''):
         """推进进度。"""
+        done = False
         with self._lock:
             self._current += count
             if stage:
                 self._stage = stage
-        self._write_file()
+            # 完成时强制写入，确保 UI 能看到最终状态
+            done = self._total > 0 and self._current >= self._total
+        self._write_file(force=done)
 
     def get(self) -> tuple[int, int, str]:
         """返回 (current, total, stage)。"""
         with self._lock:
             return (self._current, self._total, self._stage)
 
-    def _write_file(self):
+    def _write_file(self, force: bool = False):
+        """写入进度文件。force=True 时跳过节流。
+
+        P2-4: 原 advance 每次调用都写文件，1000 次迭代 = 1000 次 I/O。
+        改为时间节流（默认 1 秒间隔），完成时强制写入保证最终状态可见。
+        慢迭代（每轮 > 1 秒）时每次都会写；快迭代时 1 秒内最多写一次。
+        """
         if not PROGRESS_FILE:
             return
+        import time
+        with self._lock:
+            now = time.time()
+            if not force:
+                # 节流：距上次写入不足 _write_interval 则跳过
+                if now - self._last_write_time < self._write_interval:
+                    return
+            self._last_write_time = now
+            self._last_write_current = self._current
+            snapshot = (self._current, self._total, self._stage)
         try:
             with open(PROGRESS_FILE, 'w', encoding='utf-8') as f:
-                json.dump({'current': self._current, 'total': self._total, 'stage': self._stage}, f)
+                json.dump({'current': snapshot[0], 'total': snapshot[1], 'stage': snapshot[2]}, f)
         except Exception:
-            pass
+            # P2-4: 原 except: pass 会静默吞异常，改为记录日志便于排查
+            logger.exception(f"写入进度文件失败: {PROGRESS_FILE}")
 
 
 _progress = Tool2Progress()
@@ -666,7 +703,7 @@ def get_progress() -> tuple[int, int, str]:
 # 开关：True=过滤因子优化（区域1），False=筛选因子优化（区域2）
 ENABLE_FILTER_OPTIMIZATION = True
 
-# 因子组合模式：'override'=覆盖config因子（仅测试选中因子），'union'=与config因子取并集
+# 因子组合模式：'override'=覆盖同类同名因子（保留config其他因子），'union'=与config因子取并集
 FACTOR_COMBINE_MODE = 'override'
 
 # ---- 区域1：过滤因子配置 ----
@@ -754,7 +791,7 @@ def main():
     # 确保输出目录存在
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-    combine_desc = '与config因子取并集' if FACTOR_COMBINE_MODE == 'union' else '覆盖config因子'
+    combine_desc = '与config因子取并集' if FACTOR_COMBINE_MODE == 'union' else '覆盖同类同名因子(保留config其他因子)'
     logger.info(f"因子组合模式: {combine_desc}")
 
     if ENABLE_FILTER_OPTIMIZATION:

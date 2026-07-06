@@ -60,6 +60,136 @@ def load_from_hdf(file_path, verbose=False):
         traceback.print_exc()
         return {}
 
+
+def optimize_fund_data_index(fund_data):
+    """
+    为每只基金的 DataFrame 设置 DatetimeIndex，加速调仓日过滤（P1-1）。
+
+    calculate_capital_growth 的调仓循环对每只基金按日期过滤:
+        - 若 df.index 为 DatetimeIndex，用 searchsorted (O(log n))
+        - 否则用 df[df['date'] < date].copy() (O(n) 全扫描 + copy)
+
+    load_from_hdf 加载的 df 默认无 DatetimeIndex，导致 tool2/tool3 及
+    tool4 续传分支走 O(n) 慢路径。本函数统一设置索引，让所有工具走快路径。
+
+    Parameters:
+    fund_data (dict): 基金数据字典 {symbol: DataFrame}
+
+    Returns:
+    dict: 同一字典（原地修改并返回，便于链式调用）
+    """
+    for symbol, df in fund_data.items():
+        if isinstance(df.index, pd.DatetimeIndex):
+            continue
+        if 'date' not in df.columns:
+            continue
+        df = df.copy()
+        df['date'] = pd.to_datetime(df['date'])
+        df = df.sort_values('date').set_index('date', drop=False)
+        fund_data[symbol] = df
+    return fund_data
+
+
+def build_slim_fund_data(fund_data, factor_config):
+    """
+    构造精简的 fund_data，只保留回测需要的列（P1-2）。
+
+    fund_data 每只基金可能含上千个因子列，但单次回测只需 5-8 列。
+    裁剪后避免 calculate_capital_growth 调仓热循环中每次 .copy() 复制全部列。
+
+    Parameters:
+    fund_data (dict): 原始基金数据
+    factor_config (dict): {'screening_factors':..., 'pre_filter_factors':..., 'post_filter_factors':...}
+        - screening_factors 元组: (factor_name, ascending, factor_param, weight)
+        - pre_filter_factors / post_filter_factors 元组:
+          (factor_name, factor_param, filter_rule, keep_condition)
+
+    Returns:
+    dict: 精简后的基金数据 {symbol: df[needed_cols]}
+    """
+    needed = {'date', 'close'}
+    # screening: factor_param 在 index 2
+    for fi in factor_config.get('screening_factors', []) or []:
+        fn = fi[0]
+        fp = fi[2] if len(fi) > 2 else None
+        needed.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+    # pre_filter / post_filter: factor_param 在 index 1
+    for fi in factor_config.get('pre_filter_factors', []) or []:
+        fn = fi[0]
+        fp = fi[1] if len(fi) > 1 else None
+        needed.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+    for fi in factor_config.get('post_filter_factors', []) or []:
+        fn = fi[0]
+        fp = fi[1] if len(fi) > 1 else None
+        needed.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
+
+    # 保留 name 列（若有），用于回测结果展示
+    if fund_data:
+        sample = next(iter(fund_data.values()))
+        if 'name' in sample.columns:
+            needed.add('name')
+
+    slim = {}
+    for symbol, df in fund_data.items():
+        available = [c for c in needed if c in df.columns]
+        if available:
+            slim[symbol] = df[available]
+    return slim
+
+
+def _get_close_on_date(df, date):
+    """
+    获取 df 在 date 当日的 close 价；当日无数据则返回最近历史收盘价（P1-8）。
+
+    优先用 DatetimeIndex.get_loc / searchsorted 快速定位（O(log n)），
+    无 DatetimeIndex 时回退到布尔过滤（O(n)）。
+
+    Parameters:
+    df (pd.DataFrame): 基金数据，需含 'close' 列
+    date: 目标日期
+
+    Returns:
+    tuple: (close_price, found) — found 为 False 时 close_price 为 None
+    """
+    if 'close' not in df.columns:
+        return None, False
+
+    if isinstance(df.index, pd.DatetimeIndex):
+        # 当日价格
+        try:
+            loc = df.index.get_loc(date)
+            if isinstance(loc, (int, np.integer)):
+                close = df['close'].iloc[loc]
+                if not pd.isna(close) and close > 0:
+                    return close, True
+            elif isinstance(loc, slice):
+                close = df['close'].iloc[loc.start]
+                if not pd.isna(close) and close > 0:
+                    return close, True
+        except KeyError:
+            pass
+        # 当日无数据，取最近历史收盘价
+        pos = df.index.searchsorted(date, side='right')
+        if pos > 0:
+            close = df['close'].iloc[pos - 1]
+            if not pd.isna(close) and close > 0:
+                return close, True
+        return None, False
+
+    # 慢路径回退（无 DatetimeIndex）
+    df_date = df[df['date'] == date]
+    if not df_date.empty and 'close' in df_date.columns:
+        close = df_date['close'].iloc[0]
+        if not pd.isna(close) and close > 0:
+            return close, True
+    df_before = df[df['date'] <= date]
+    if not df_before.empty and 'close' in df_before.columns:
+        close = df_before['close'].iloc[-1]
+        if not pd.isna(close) and close > 0:
+            return close, True
+    return None, False
+
+
 def delete_pre_filter(fund_data, pre_filter_factors, verbose=False):
     """
     删除不满足前置过滤条件的基金数据
@@ -783,12 +913,14 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     # 循环处理每个交易日
     for date in tqdm(sorted_dates, desc="回测进度", disable=not verbose):
         is_rebalance_day = False
-        old_holdings = current_holdings.copy() if current_holdings else {}
-        
+        # P1-8: old_holdings 仅在调仓日用于卖出，非调仓日无需 copy（原实现每个交易日都 copy）
+        old_holdings = None
+
         # 检查是否到达调仓日
         if date == next_rebalance_date:
             is_rebalance_day = True
             current_period_days = 0
+            old_holdings = current_holdings.copy() if current_holdings else {}
             
             filtered_fund_data = {}
             for symbol, df in fund_data.items():
@@ -839,16 +971,9 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
                         sell_proceeds = 0
                         for symbol, h in old_holdings.items():
                             if symbol in fund_data:
-                                df = fund_data[symbol]
-                                sell_price = None
-                                df_date = df[df['date'] == date]
-                                if not df_date.empty and 'close' in df_date.columns:
-                                    sell_price = df_date['close'].iloc[0]
-                                if sell_price is None or pd.isna(sell_price) or sell_price <= 0:
-                                    df_before = df[df['date'] <= date]
-                                    if not df_before.empty and 'close' in df_before.columns:
-                                        sell_price = df_before['close'].iloc[-1]
-                                if sell_price is not None and not pd.isna(sell_price) and sell_price > 0:
+                                # P1-8: 用 DatetimeIndex 快速查找收盘价，替代 O(n) 全扫描
+                                sell_price, found = _get_close_on_date(fund_data[symbol], date)
+                                if found:
                                     sell_proceeds += h['shares'] * sell_price
                         
                         # 扣除卖出手续费
@@ -938,16 +1063,9 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
                     sell_proceeds = 0
                     for symbol, h in old_holdings.items():
                         if symbol in fund_data:
-                            df = fund_data[symbol]
-                            sell_price = None
-                            df_date = df[df['date'] == date]
-                            if not df_date.empty and 'close' in df_date.columns:
-                                sell_price = df_date['close'].iloc[0]
-                            if sell_price is None or pd.isna(sell_price) or sell_price <= 0:
-                                df_before = df[df['date'] <= date]
-                                if not df_before.empty and 'close' in df_before.columns:
-                                    sell_price = df_before['close'].iloc[-1]
-                            if sell_price is not None and not pd.isna(sell_price) and sell_price > 0:
+                            # P1-8: 用 DatetimeIndex 快速查找收盘价，替代 O(n) 全扫描
+                            sell_price, found = _get_close_on_date(fund_data[symbol], date)
+                            if found:
                                 sell_proceeds += h['shares'] * sell_price
                     
                     c_rate = config.spot_c_rate if hasattr(config, 'spot_c_rate') else 0.001
@@ -972,23 +1090,12 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
             
             for symbol, h in current_holdings.items():
                 if symbol in fund_data:
-                    df = fund_data[symbol]
-                    df_date = df[df['date'] == date]
-                    if not df_date.empty and 'close' in df_date.columns:
-                        close_price = df_date['close'].iloc[0]
-                        if not pd.isna(close_price) and close_price > 0:
-                            mv = h['shares'] * close_price
-                            stock_market_value += mv
-                            holdings_market_values[symbol] = mv
-                    else:
-                        # 当日无数据，使用最近的历史收盘价
-                        df_before = df[df['date'] <= date]
-                        if not df_before.empty and 'close' in df_before.columns:
-                            last_close = df_before['close'].iloc[-1]
-                            if not pd.isna(last_close) and last_close > 0:
-                                mv = h['shares'] * last_close
-                                stock_market_value += mv
-                                holdings_market_values[symbol] = mv
+                    # P1-8: 用 DatetimeIndex 快速查找收盘价，替代 O(n) 全扫描
+                    close_price, found = _get_close_on_date(fund_data[symbol], date)
+                    if found:
+                        mv = h['shares'] * close_price
+                        stock_market_value += mv
+                        holdings_market_values[symbol] = mv
             
             total_net_value = stock_market_value + cash
             prev_capital = current_capital

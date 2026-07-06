@@ -444,14 +444,26 @@ def resume_tool(pause_event: threading.Event):
 
 
 def is_tool_running() -> bool:
-    """检查全局串行锁是否被占用（即是否有工具正在运行）。"""
-    return _tool_lock.locked()
+    """检查是否有工具正在运行。
+
+    修复 P2-5: 原实现仅用 _tool_lock.locked() 判断，但线程崩溃未释放锁时
+    会误判为"运行中"，导致 UI 永远显示运行中、无法启动新任务。
+    改为基于 _current_thread.is_alive() 判断（subprocess 用 poll），
+    _current_thread 为 None 时直接返回 False。
+    """
+    global _current_thread
+    if _current_thread is None:
+        return False
+    if isinstance(_current_thread, subprocess.Popen):
+        return _current_thread.poll() is None
+    return _current_thread.is_alive()
 
 
 def wait_for_completion(
     thread: threading.Thread,
     log_capture: LogCapture,
     poll_interval: float = 0.5,
+    rerun_interval: float = 10.0,
 ):
     """阻塞轮询线程状态，实时更新日志展示。在 Streamlit 主线程调用。
 
@@ -465,16 +477,23 @@ def wait_for_completion(
         thread: 运行中的线程
         log_capture: 日志捕获器
         poll_interval: 轮询间隔（秒）
+        rerun_interval: 每隔该秒数触发一次 st.rerun()，保持 WebSocket 心跳，
+                        防止长时间运行导致 Streamlit 连接断开（默认 10 秒）
     """
     import streamlit as st
     import sys
     log_container = st.empty()
+    elapsed = 0.0
     while thread.is_alive():
         log_content = log_capture.get_recent(200) or '(等待输出 ...)'
         log_container.code(log_content, language='log')
         sys.stdout.flush()
         sys.stderr.flush()
         time.sleep(poll_interval)
+        elapsed += poll_interval
+        # 定期触发 rerun，让 Streamlit 服务器处理 WebSocket 心跳，避免连接超时断开
+        if elapsed >= rerun_interval:
+            st.rerun()
     log_container.code(log_capture.get_recent(500), language='log')
 
 

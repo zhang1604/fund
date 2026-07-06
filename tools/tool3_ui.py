@@ -9,6 +9,7 @@
 import sys
 import os
 import time as time_module
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -45,6 +46,10 @@ def main():
         col1, col2 = st.columns(2)
         with col1:
             if st.button("⏹️ 结束运行", key="stop_tool3"):
+                # 通知 tool3 停止（设置停止事件，run_backtest/main 循环检查时退出）
+                _evt = threading.Event()
+                _evt.set()
+                tool3.set_control_events(stop_event=_evt)
                 ui_common.clear_run_state()
                 st.rerun()
         with col2:
@@ -102,6 +107,16 @@ def main():
     if ui_common.is_tool_running():
         st.error("⛔ 另一个工具正在运行中，请等待其完成。")
         if st.button("🔓 强制解锁（上次运行异常退出时使用）", key="force_unlock_t3"):
+            # 修复 P0-5: 先通知工具停止并等待线程退出，再释放锁
+            # 避免线程仍在跑时释放锁，导致下一个工具并发污染 HDF 缓存
+            _evt = threading.Event()
+            _evt.set()
+            tool3.set_control_events(stop_event=_evt)
+            _st = ui_common.check_run_state()
+            if _st is not None and _st.get('running'):
+                _th = _st.get('thread')
+                if _th is not None and _th.is_alive():
+                    _th.join(timeout=5)
             if ui_common._tool_lock.locked():
                 ui_common._tool_lock.release()
             ui_common.clear_run_state()

@@ -38,7 +38,7 @@ if not logger.handlers:
 import config
 from program.step1_prepare_data import prepare_data
 from program.step2_calculate_factors import calc_factors
-from program.step3_select_fund import load_from_hdf, calculate_capital_growth
+from program.step3_select_fund import load_from_hdf, calculate_capital_growth, optimize_fund_data_index, build_slim_fund_data
 from program.step4_simulate_performance import evaluate_strategy_detailed
 
 # ====================================================================================================
@@ -110,6 +110,22 @@ _progress = Tool3Progress()
 def get_progress() -> tuple[int, int, str]:
     """供 UI 轮询读取进度。"""
     return _progress.get()
+
+
+# 控制事件（由 UI 通过 set_control_events 注入）
+# 修复: 原实现无停止机制，UI 停止按钮只清状态不杀线程，强制解锁后线程继续跑污染缓存
+_stop_event = None
+
+
+def set_control_events(stop_event=None, pause_event=None):
+    """由 UI 设置停止事件，用于控制优化循环。"""
+    global _stop_event
+    _stop_event = stop_event
+
+
+def _should_stop() -> bool:
+    """优化循环调用，判断是否收到停止信号。"""
+    return _stop_event is not None and _stop_event.is_set()
 
 # ====================================================================================================
 
@@ -192,6 +208,8 @@ class ParameterOptimizer:
 
         logger.info(f"加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
+        # P1-1: 设置 DatetimeIndex，让回测调仓日过滤走 searchsorted 快路径（O(log n)）
+        optimize_fund_data_index(self.fund_data)
         logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
 
     def restore_cache(self):
@@ -257,6 +275,10 @@ class ParameterOptimizer:
         Returns:
         dict: 回测结果，失败返回 None
         """
+        # 停止信号检查（UI 停止按钮）：收到则立即退出，避免继续回测
+        if _should_stop():
+            return None
+
         temp_config = self._create_temp_config()
 
         for key, value in config_params.items():
@@ -264,10 +286,12 @@ class ParameterOptimizer:
 
         try:
             # 修复 1.1/3.1: 传入内存中的 fund_data，避免磁盘重载
+            # P1-2: 列裁剪，避免回测热循环 .copy() 复制全部因子列
+            slim_fund_data = build_slim_fund_data(self.fund_data, temp_config.factor_config)
             capital_result = calculate_capital_growth(
                 temp_config,
                 offset=config_params.get('offset', 0),
-                fund_data=self.fund_data,
+                fund_data=slim_fund_data,
                 verbose=False,  # 修复 3.3: 抑制回测内部海量输出
             )
 
@@ -1000,19 +1024,19 @@ def main(config_module=None):
 
     try:
         # 1. 优化持仓周期
-        if OPT_HOLDING_PERIOD:
+        if OPT_HOLDING_PERIOD and not _should_stop():
             optimizer.optimize_holding_period(HOLDING_PERIOD_RANGE)
 
         # 2. 优化最大持仓数量
-        if OPT_MAX_HOLDING_COUNT:
+        if OPT_MAX_HOLDING_COUNT and not _should_stop():
             optimizer.optimize_max_holding_count(MAX_HOLDING_COUNT_RANGE)
 
         # 3. 优化资金重新分配
-        if OPT_REALLOCATE_FUNDS:
+        if OPT_REALLOCATE_FUNDS and not _should_stop():
             optimizer.optimize_reallocate_funds()
 
         # 4. 优化偏移天数
-        if OPT_OFFSET_LIST:
+        if OPT_OFFSET_LIST and not _should_stop():
             optimizer.optimize_offset_list(OFFSET_RANGE)
 
         # 保存结果

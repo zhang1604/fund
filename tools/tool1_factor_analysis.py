@@ -10,6 +10,7 @@ IC正占比	IC Positive Ratio  预测方向正确的频率	   方向一致性	  
 
 import os
 import sys
+import logging
 import pandas as pd
 import numpy as np
 import warnings
@@ -21,6 +22,14 @@ import seaborn as sns
 from scipy import stats
 
 warnings.filterwarnings('ignore')
+
+# 配置日志（项目约定：用 logging 模块替代 print，便于 UI 模式下被 LogCapture 捕获）
+logger = logging.getLogger('tool1_factor_analysis')
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S'))
+    logger.addHandler(_handler)
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
@@ -58,7 +67,14 @@ class FactorAnalyzer:
         
         # 持仓周期
         self.holding_period = self.config.holding_config.get('holding_period', 5)
-        
+
+        # P1-6: 缓存 filtered_data 与 future_return 帧。
+        # calculate_factor_weights 会对 N 个因子循环调用 extract_factor_values，
+        # 而未来收益仅依赖 holding_period、前置过滤仅依赖配置，与因子无关。
+        # 原实现每次循环都重算一遍（N 次重复计算），改为缓存复用。
+        self._filtered_cache: Dict[bool, Dict] = {}    # {use_pre_filter: filtered_data}
+        self._fr_cache: Dict[bool, pd.DataFrame] = {}  # {use_pre_filter: future_return 帧}
+
     def load_factor_data(self, data_path: str = None) -> Dict:
         """
         从HDF文件加载因子数据
@@ -85,132 +101,161 @@ class FactorAnalyzer:
                     try:
                         data[symbol] = store.get(key)
                     except Exception as e:
-                        print(f"  警告: 加载基金 {symbol} 失败: {str(e)}")
+                        # P3: 改用 logger.warning，便于 UI 模式下被 LogCapture 捕获
+                        logger.warning(f"加载基金 {symbol} 失败: {e}")
                         continue
             
             self.factor_data = data
             print(f"成功加载 {len(data)} 只基金的因子数据")
             return data
-        except Exception as e:
-            print(f"加载因子数据失败: {str(e)}")
+        except Exception:
+            # P3: 改用 logger.exception 记录完整堆栈，避免静默失败
+            logger.exception(f"加载因子数据失败: {data_path}")
             return {}
     
+    @staticmethod
+    def _parse_rule(rule_value: str) -> Tuple[str, float]:
+        """
+        解析过滤规则值，返回 (operator, threshold)。
+
+        支持双字符操作符 (>=, <=, ==, !=) 和单字符操作符 (<, >)。
+        修复: 原实现 rule_value[0] 只能取单字符，导致 '<=' / '>=' 解析为
+        float('=3') 报错；且 '=' / '!' 不匹配任何分支使 condition_met 未定义。
+        """
+        if rule_value.startswith(('>=', '<=', '==', '!=')):
+            return rule_value[:2], float(rule_value[2:])
+        if rule_value and rule_value[0] in ('<', '>'):
+            return rule_value[0], float(rule_value[1:])
+        # 默认视为 '<'
+        return '<', float(rule_value)
+
+    @staticmethod
+    def _compare(value, operator: str, threshold: float) -> bool:
+        """根据 operator 比较 value 与 threshold，统一处理所有比较符。"""
+        if operator == '<':
+            return value < threshold
+        if operator == '<=':
+            return value <= threshold
+        if operator == '>':
+            return value > threshold
+        if operator == '>=':
+            return value >= threshold
+        if operator == '==':
+            return value == threshold
+        if operator == '!=':
+            return value != threshold
+        return False
+
     def apply_pre_filter(self, data: Dict = None) -> Dict:
-        """ 
-        应用前置过滤条件
-        
+        """
+        应用前置过滤条件（横截面排名语义，与回测 delete_pre_filter 对齐）。
+
+        修复:
+        - rank/pct 改为全市场横截面排名（原实现用基金自身历史排名，语义错误）。
+        - operator 解析支持双字符 (>=, <=, ==, !=)。
+        - condition_met 在所有分支均被初始化，避免 NameError。
+        - 与 capital_growth.delete_pre_filter 一致: rank 降序（值最大=rank 1），
+          pct 为百分位 0-100（值越大 pct 越大）。
+
         Parameters:
         data (dict): 基金数据字典，如果为None则使用self.factor_data
-        
+
         Returns:
         dict: 过滤后的基金数据字典
         """
         if data is None:
             data = self.factor_data
-        
+
         if not data:
             print("警告: 没有数据可供过滤")
             return {}
-        
+
         if not self.pre_filter_factors:
             print("未配置前置过滤因子，返回所有数据")
             return data
-        
+
         print(f"开始应用前置过滤，共 {len(self.pre_filter_factors)} 个过滤条件...")
+
+        # 第一阶段: 预计算 rank/pct 因子的横截面排名和百分位
+        # cross_section[factor_col] = {symbol: (rank, percentile)}
+        cross_section = {}
+        for factor_name, factor_param, filter_rule, _ in self.pre_filter_factors:
+            factor_col = f'{factor_name}_{factor_param}'
+            rule_type = filter_rule.split(':', 1)[0]
+            if rule_type not in ('rank', 'pct'):
+                continue
+            # 收集所有基金最新一日的因子值，做横截面排名
+            records = []
+            for symbol, df in data.items():
+                if factor_col not in df.columns:
+                    continue
+                fv = df[factor_col].dropna()
+                if len(fv) == 0:
+                    continue
+                records.append((symbol, fv.iloc[-1]))
+            if not records:
+                continue
+            temp = pd.DataFrame(records, columns=['symbol', 'value'])
+            # 降序排名: 值最大 = rank 1（与 capital_growth.delete_pre_filter 一致）
+            temp['rank'] = temp['value'].rank(ascending=False)
+            # 百分位 0-100: 值越大 pct 越大
+            temp['pct'] = (temp['value'].rank() - 1) / len(temp) * 100
+            cross_section[factor_col] = {
+                row['symbol']: (row['rank'], row['pct']) for _, row in temp.iterrows()
+            }
+
+        # 第二阶段: 逐只基金判断过滤条件
         filtered_data = {}
-        
         for symbol, df in data.items():
             keep_fund = True
-            
+
             for factor_name, factor_param, filter_rule, keep_condition in self.pre_filter_factors:
                 factor_col = f'{factor_name}_{factor_param}'
-                
+
                 if factor_col not in df.columns:
                     print(f"  警告: 基金 {symbol} 缺少因子 {factor_col}")
                     keep_fund = False
                     break
-                
+
                 # 解析过滤规则
                 rule_type, rule_value = filter_rule.split(':', 1)
-                
+
                 # 获取因子值
                 factor_values = df[factor_col].dropna()
-                
+
                 if len(factor_values) == 0:
                     keep_fund = False
                     break
-                
-                # 应用过滤规则
+
+                operator, threshold = self._parse_rule(rule_value)
+                condition_met = False  # 始终初始化，避免 NameError
+
                 if rule_type == 'rank':
-                    # 排名过滤
-                    threshold = float(rule_value)
-                    operator = rule_value[0] if rule_value[0] in ['<', '>', '=', '!'] else '<='
-                    if operator in ['<', '<=']:
-                        threshold = float(rule_value[1:])
-                        rank = factor_values.rank(ascending=True).iloc[-1]
-                        if operator == '<':
-                            condition_met = rank < threshold
-                        else:
-                            condition_met = rank <= threshold
-                    elif operator in ['>', '>=']:
-                        threshold = float(rule_value[1:])
-                        rank = factor_values.rank(ascending=True).iloc[-1]
-                        if operator == '>':
-                            condition_met = rank > threshold
-                        else:
-                            condition_met = rank >= threshold
-                    
+                    # 横截面排名（降序: 值最大 = rank 1）
+                    cs = cross_section.get(factor_col, {})
+                    if symbol not in cs:
+                        keep_fund = False
+                        break
+                    condition_met = self._compare(cs[symbol][0], operator, threshold)
+
                 elif rule_type == 'pct':
-                    # 百分比过滤
-                    operator = rule_value[0] if rule_value[0] in ['<', '>', '=', '!'] else '<'
-                    if operator in ['<', '>', '=', '!']:
-                        threshold = float(rule_value[1:])
-                    else:
-                        threshold = float(rule_value)
-                    percentile = factor_values.quantile(threshold / 100)
-                    last_value = factor_values.iloc[-1]
-                    
-                    if operator == '<':
-                        condition_met = last_value < percentile
-                    elif operator == '<=':
-                        condition_met = last_value <= percentile
-                    elif operator == '>':
-                        condition_met = last_value > percentile
-                    elif operator == '>=':
-                        condition_met = last_value >= percentile
-                    elif operator == '==':
-                        condition_met = last_value == percentile
-                    elif operator == '!=':
-                        condition_met = last_value != percentile
-                    else:
-                        condition_met = last_value < percentile
-                
+                    # 横截面百分位（0-100，值越大 pct 越大）
+                    cs = cross_section.get(factor_col, {})
+                    if symbol not in cs:
+                        keep_fund = False
+                        break
+                    condition_met = self._compare(cs[symbol][1], operator, threshold)
+
                 elif rule_type == 'val':
-                    # 数值过滤
-                    operator = rule_value[0] if rule_value[0] in ['<', '>', '=', '!'] else '<'
-                    threshold = float(rule_value[1:])
-                    last_value = factor_values.iloc[-1]
-                    
-                    if operator == '<':
-                        condition_met = last_value < threshold
-                    elif operator == '<=':
-                        condition_met = last_value <= threshold
-                    elif operator == '>':
-                        condition_met = last_value > threshold
-                    elif operator == '>=':
-                        condition_met = last_value >= threshold
-                    elif operator == '==':
-                        condition_met = last_value == threshold
-                    elif operator == '!=':
-                        condition_met = last_value != threshold
-                    else:
-                        condition_met = last_value < threshold
+                    # 数值过滤（基金自身最新值）
+                    condition_met = self._compare(factor_values.iloc[-1], operator, threshold)
+
                 else:
                     print(f"  警告: 未知的过滤规则类型 {rule_type}")
                     keep_fund = False
                     break
-                
-                # 根据keep_condition决定是否保留基金
+
+                # 根据 keep_condition 决定是否保留基金
                 if keep_condition:
                     if not condition_met:
                         keep_fund = False
@@ -219,191 +264,273 @@ class FactorAnalyzer:
                     if condition_met:
                         keep_fund = False
                         break
-            
+
             if keep_fund:
                 filtered_data[symbol] = df
-        
+
         print(f"前置过滤完成: {len(data)} -> {len(filtered_data)} 只基金")
         return filtered_data
-    
-    def extract_factor_values(self, factor_name: str, factor_param: int, 
+
+    def _get_filtered_data(self, use_pre_filter: bool) -> Dict:
+        """P1-6: 缓存 filtered_data，避免 N 个因子循环时重复调用 apply_pre_filter。"""
+        if use_pre_filter not in self._filtered_cache:
+            if use_pre_filter:
+                self._filtered_cache[use_pre_filter] = self.apply_pre_filter()
+            else:
+                self._filtered_cache[use_pre_filter] = self.factor_data
+        return self._filtered_cache[use_pre_filter]
+
+    def _get_future_return_frame(self, use_pre_filter: bool) -> pd.DataFrame:
+        """
+        P1-6: 缓存 future_return 帧（date, symbol, future_return）。
+
+        future_return 仅依赖 holding_period 与 daily_change，与具体因子无关。
+        原实现每次 extract_factor_values 都对每只基金重算一遍 shift+累加，
+        N 个因子场景下重复计算 N 次。改为一次性构造并缓存。
+        """
+        if use_pre_filter in self._fr_cache:
+            return self._fr_cache[use_pre_filter]
+
+        filtered_data = self._get_filtered_data(use_pre_filter)
+        frames = []
+        for symbol, df in filtered_data.items():
+            if 'daily_change' not in df.columns or len(df) == 0:
+                continue
+            fr = df['daily_change'].shift(-1)
+            for i in range(2, self.holding_period + 1):
+                fr = fr + df['daily_change'].shift(-i)
+            sub = pd.DataFrame({
+                'date': df['date'],
+                'symbol': symbol,
+                'future_return': fr,
+            })
+            frames.append(sub)
+
+        if frames:
+            frame = pd.concat(frames, ignore_index=True)
+            frame['date'] = pd.to_datetime(frame['date'])
+            frame = frame.dropna(subset=['future_return'])
+        else:
+            frame = pd.DataFrame(columns=['date', 'symbol', 'future_return'])
+
+        self._fr_cache[use_pre_filter] = frame
+        return frame
+
+    def extract_factor_values(self, factor_name: str, factor_param: int,
                              use_pre_filter: bool = True) -> pd.DataFrame:
         """
         提取指定因子的值
-        
+
         Parameters:
         factor_name (str): 因子名称
         factor_param (int): 因子参数
         use_pre_filter (bool): 是否使用前置过滤，默认为True
-        
+
         Returns:
         pd.DataFrame: 包含因子值和未来收益的数据
         """
         if not self.factor_data:
             self.load_factor_data()
-        
-        # 应用前置过滤
-        if use_pre_filter:
-            filtered_data = self.apply_pre_filter()
-        else:
-            filtered_data = self.factor_data
-        
+
+        # P1-6: 复用缓存的 filtered_data，避免 N 因子循环时重复过滤
+        filtered_data = self._get_filtered_data(use_pre_filter)
+
         factor_col = f'{factor_name}_{factor_param}'
         all_data = []
 
         for symbol, df in filtered_data.items():
             if factor_col not in df.columns:
                 continue
-
             factor_df = df[['date', factor_col]].copy()
             factor_df['symbol'] = symbol
-
-            if 'daily_change' in df.columns:
-                if len(df) > 0:
-                    factor_df['future_return'] = df['daily_change'].shift(-1)
-                    for i in range(2, self.holding_period + 1):
-                        factor_df['future_return'] += df['daily_change'].shift(-i)
-
-            factor_df = factor_df.dropna(subset=[factor_col, 'future_return'])
-
             all_data.append(factor_df)
-        
-        if all_data:
-            result = pd.concat(all_data, ignore_index=True)
-            result['date'] = pd.to_datetime(result['date'])
-            return result
-        else:
+
+        if not all_data:
             return pd.DataFrame()
-    
+
+        factor_only = pd.concat(all_data, ignore_index=True)
+        factor_only['date'] = pd.to_datetime(factor_only['date'])
+        factor_only = factor_only.dropna(subset=[factor_col])
+
+        # P1-6: 合并缓存的 future_return 帧（避免重复计算 shift+累加）
+        fr_frame = self._get_future_return_frame(use_pre_filter)
+        result = factor_only.merge(fr_frame, on=['date', 'symbol'], how='inner')
+        # future_return 帧已 dropna，此处只需确保 factor_col 非空
+        result = result.dropna(subset=[factor_col, 'future_return'])
+        return result
+
     def calculate_ic(self, factor_df: pd.DataFrame, factor_col: str) -> Dict:
         """
         计算因子IC值（信息系数）
-        
+
+        P1-7: 向量化实现，替代原 groupby.apply(lambda x: x.corr(...))。
+        原实现逐日期调用 Python 函数，日期数多时极慢（每个日期一次 Python 调用）。
+        改用 groupby.transform 做去均值 + 向量化聚合，性能提升 10×+。
+
+        Pearson 相关系数 = Σ((f-f̄)(r-r̄)) / sqrt(Σ(f-f̄)² · Σ(r-r̄)²)
+        其中 f̄、r̄ 为每个日期组内的均值。
+
         Parameters:
         factor_df (pd.DataFrame): 包含因子值和未来收益的数据
         factor_col (str): 因子列名
-        
+
         Returns:
-        dict: IC统计信息
+            dict: IC统计信息
         """
-        # 按日期分组计算IC
-        ic_series = factor_df.groupby('date').apply(
-            lambda x: x[factor_col].corr(x['future_return'])
-        )
-        
-        ic_series = ic_series.dropna()
-        
+        if factor_df.empty:
+            return {
+                'IC_mean': 0, 'IC_std': 0, 'ICIR': 0,
+                'IC_positive_ratio': 0, 'IC_abs_mean': 0,
+            }
+
+        # P1-7: 先 dropna 保证只用 factor 与 future_return 都非空的行，
+        # 与原 pandas.Series.corr() 的 pairwise complete 语义一致。
+        # 否则 transform('mean') 会因跳过 NaN 的行集不同而产生微小偏差。
+        factor_df = factor_df.dropna(subset=[factor_col, 'future_return'])
+        if factor_df.empty:
+            return {
+                'IC_mean': 0, 'IC_std': 0, 'ICIR': 0,
+                'IC_positive_ratio': 0, 'IC_abs_mean': 0,
+            }
+
+        g = factor_df.groupby('date')
+        # 组内去均值
+        f_dev = factor_df[factor_col] - g[factor_col].transform('mean')
+        r_dev = factor_df['future_return'] - g['future_return'].transform('mean')
+
+        cov = f_dev * r_dev
+        ss_f = f_dev * f_dev
+        ss_r = r_dev * r_dev
+
+        dates = factor_df['date']
+        cov_sum = cov.groupby(dates).sum()
+        ss_f_sum = ss_f.groupby(dates).sum()
+        ss_r_sum = ss_r.groupby(dates).sum()
+
+        denom = np.sqrt(ss_f_sum * ss_r_sum)
+        # 分母为 0（某日因子值或收益全相同）时置 NaN 后丢弃
+        ic_series = (cov_sum / denom.replace(0, np.nan)).dropna()
+
         if len(ic_series) == 0:
             return {
-                'IC_mean': 0,
-                'IC_std': 0,
-                'ICIR': 0,
-                'IC_positive_ratio': 0,
-                'IC_abs_mean': 0
+                'IC_mean': 0, 'IC_std': 0, 'ICIR': 0,
+                'IC_positive_ratio': 0, 'IC_abs_mean': 0,
             }
-        
+
+        ic_std = ic_series.std()
         ic_stats = {
             'IC_mean': ic_series.mean(),
-            'IC_std': ic_series.std(),
-            'ICIR': ic_series.mean() / ic_series.std() if ic_series.std() != 0 else 0,
+            'IC_std': ic_std,
+            'ICIR': ic_series.mean() / ic_std if ic_std != 0 else 0,
             'IC_positive_ratio': (ic_series > 0).mean(),
-            'IC_abs_mean': ic_series.abs().mean()
+            'IC_abs_mean': ic_series.abs().mean(),
         }
-        
         return ic_stats
     
-    def group_analysis(self, factor_df: pd.DataFrame, factor_col: str, 
+    def group_analysis(self, factor_df: pd.DataFrame, factor_col: str,
                       n_groups: int = 10) -> Tuple[pd.DataFrame, pd.DataFrame, List]:
         """
-        因子分组分析
-        
+        因子分组分析（向量化，正确处理基金数 < n_groups 的情况）。
+
+        修复: 原实现 group_size = len // n_groups，当某日基金数 < n_groups 时
+        group_size=0，前 n-1 组全空、最后一组塞下全部，分组净值失真。
+        改用 pd.qcut 自动处理不足，并补齐缺失组列。
+
         Parameters:
         factor_df (pd.DataFrame): 包含因子值和未来收益的数据
         factor_col (str): 因子列名
         n_groups (int): 分组数量
-        
+
         Returns:
         tuple: (分组净值曲线, 分组收益统计, 分组标签)
         """
-        # 按日期分组，在每个日期内按因子值分组
-        group_returns = []
-        
-        for date, group in factor_df.groupby('date'):
-            # 按因子值排序并分组
-            group_sorted = group.sort_values(by=factor_col)
-            group_size = len(group_sorted) // n_groups
-            
-            for i in range(n_groups):
-                if i == n_groups - 1:
-                    group_data = group_sorted.iloc[i * group_size:]
-                else:
-                    group_data = group_sorted.iloc[i * group_size:(i + 1) * group_size]
-                
-                if len(group_data) > 0:
-                    group_returns.append({
-                        'date': date,
-                        'group': i + 1,
-                        'return': group_data['future_return'].mean()
-                    })
-        
-        group_returns_df = pd.DataFrame(group_returns)
-        
-        # 计算分组净值曲线
-        group_returns_df = group_returns_df.pivot(index='date', columns='group', values='return')
-        group_returns_df = group_returns_df.fillna(0)
-        
+        labels = [f'第{i}组' for i in range(1, n_groups + 1)]
+
+        if factor_df.empty:
+            empty_curve = pd.DataFrame(columns=range(1, n_groups + 1))
+            return empty_curve, pd.DataFrame({'groups': labels, 'asset': [0.0] * n_groups}), labels
+
+        # 对每个日期的因子值分组，基金数不足时退化为实际组数
+        def _assign_group(s):
+            valid = s.dropna()
+            if len(valid) == 0:
+                return pd.Series(pd.NA, index=s.index)
+            n = min(n_groups, len(valid))
+            try:
+                grp_labels = pd.qcut(valid, n, labels=range(1, n + 1), duplicates='drop')
+            except (ValueError, IndexError):
+                # 极端情况（值全相同等）退化为单组
+                grp_labels = pd.Series(1, index=valid.index)
+            return pd.Series(grp_labels, index=valid.index).reindex(s.index)
+
+        factor_df = factor_df.copy()
+        factor_df['group'] = factor_df.groupby('date', group_keys=False)[factor_col].transform(_assign_group)
+
+        # 按日期+分组计算平均收益（向量化）
+        valid = factor_df.dropna(subset=['group']).copy()
+        if valid.empty:
+            empty_curve = pd.DataFrame(columns=range(1, n_groups + 1))
+            return empty_curve, pd.DataFrame({'groups': labels, 'asset': [0.0] * n_groups}), labels
+        valid['group'] = valid['group'].astype(int)
+        group_returns = valid.groupby(['date', 'group'])['future_return'].mean().unstack('group').fillna(0)
+
+        # 补齐缺失的组列（基金数不足的日期没有高组号）
+        for g in range(1, n_groups + 1):
+            if g not in group_returns.columns:
+                group_returns[g] = 0.0
+        group_returns = group_returns[sorted(group_returns.columns)]
+
         # 计算累计净值
-        group_curve = (1 + group_returns_df).cumprod()
-        
+        group_curve = (1 + group_returns).cumprod()
+
         # 计算分组最终收益
         group_final_return = group_curve.iloc[-1] - 1
-        
-        # 创建分组统计表
-        labels = [f'第{i}组' for i in range(1, n_groups + 1)]
         bar_df = pd.DataFrame({
             'groups': labels,
-            'asset': group_final_return.values
+            'asset': [float(group_final_return.get(g, 0.0)) for g in range(1, n_groups + 1)]
         })
-        
+
         return group_curve, bar_df, labels
     
     def factor_correlation_analysis(self, factor_names: List[Tuple[str, int]]) -> pd.DataFrame:
         """
         因子相关性分析
-        
+
+        P2-8: 原实现对每个因子都遍历一次 self.factor_data 并逐基金 copy+concat，
+        N 个因子 = N 次遍历 + N×基金数 次小 DataFrame 拼接，碎片化严重。
+        改为一次遍历收集所有目标因子列，再统一 concat，性能显著提升。
+
         Parameters:
         factor_names (list): 因子名称和参数列表，如 [('Cci_EMA', 60), ('PctChange', 3)]
-        
+
         Returns:
-        pd.DataFrame: 因子相关性矩阵
+            pd.DataFrame: 因子相关性矩阵
         """
-        all_factors = {}
-        
-        for factor_name, factor_param in factor_names:
-            factor_col = f'{factor_name}_{factor_param}'
-            factor_data = []
-            
-            for symbol, df in self.factor_data.items():
-                if factor_col in df.columns:
-                    factor_df = df[['date', factor_col]].copy()
-                    factor_df['symbol'] = symbol
-                    factor_data.append(factor_df)
-            
-            if factor_data:
-                factor_df = pd.concat(factor_data, ignore_index=True)
-                factor_df['date'] = pd.to_datetime(factor_df['date'])
-                all_factors[factor_col] = factor_df.set_index(['date', 'symbol'])[factor_col]
-        
-        if len(all_factors) < 2:
+        target_cols = [f'{fn}_{fp}' for fn, fp in factor_names]
+
+        # P2-8: 一次遍历 self.factor_data，收集所有目标因子列
+        chunks = []
+        for symbol, df in self.factor_data.items():
+            available = [c for c in target_cols if c in df.columns]
+            if not available:
+                continue
+            sub = df[['date'] + available].copy()
+            sub['symbol'] = symbol
+            chunks.append(sub)
+
+        if not chunks:
+            return pd.DataFrame()
+
+        long_df = pd.concat(chunks, ignore_index=True)
+        long_df['date'] = pd.to_datetime(long_df['date'])
+        factors_df = long_df.set_index(['date', 'symbol'])
+
+        if factors_df.shape[1] < 2:
             print("需要至少2个因子进行相关性分析")
             return pd.DataFrame()
-        
-        # 合并所有因子数据
-        factors_df = pd.DataFrame(all_factors)
-        
+
         # 计算相关性矩阵
         corr_matrix = factors_df.corr()
-        
         return corr_matrix
     
     def calculate_factor_weights(self, factor_names: List[Tuple[str, int]], 

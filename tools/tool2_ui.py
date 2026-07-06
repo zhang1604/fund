@@ -183,7 +183,7 @@ def main():
             "因子组合模式",
             options=["覆盖config因子", "与config因子取并集"],
             index=0,
-            help="覆盖=仅测试选中因子，不使用config中的因子；并集=选中因子与config因子组合测试",
+            help="覆盖=只替换config中同类同名因子，保留其他因子；并集=选中因子与config因子组合测试",
             key='tool2_combine_mode',
         )
         combine_mode_val = 'override' if combine_mode == "覆盖config因子" else 'union'
@@ -218,14 +218,14 @@ def main():
                     overlap_pf = [f for f in filter_factors if f in config_pf]
                     if overlap_pf:
                         if combine_mode_val == 'override':
-                            st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（覆盖模式下将替换 config 配置）")
+                            st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（覆盖模式下将替换该同名因子，保留其他因子）")
                         else:
                             st.info(f"📋 与 config.py 前置过滤重叠: {', '.join(overlap_pf)}（并集模式下将同时使用）")
                 if 'post_filter' in factor_types_preview:
                     overlap_postf = [f for f in filter_factors if f in config_postf]
                     if overlap_postf:
                         if combine_mode_val == 'override':
-                            st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（覆盖模式下将替换 config 配置）")
+                            st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（覆盖模式下将替换该同名因子，保留其他因子）")
                         else:
                             st.info(f"📋 与 config.py 后置过滤重叠: {', '.join(overlap_postf)}（并集模式下将同时使用）")
 
@@ -286,14 +286,14 @@ def main():
                 overlap_sf = [f for f in screening_factors if f in config_sf]
                 if overlap_sf:
                     if combine_mode_val == 'override':
-                        st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（覆盖模式下将替换 config 配置）")
+                        st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（覆盖模式下将替换该同名因子，保留其他因子）")
                     else:
                         st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（并集模式下将同时使用）")
                 else:
                     if combine_mode_val == 'union':
                         st.caption("☑️ 选中因子将与 config 因子合并搜索")
                     else:
-                        st.caption("☑️ 仅测试选中因子，不使用 config 因子")
+                        st.caption("☑️ 选中因子将作为新增项加入 config（无同名因子可替换）")
 
             col1, col2, col3 = st.columns(3)
             with col1:

@@ -1,0 +1,19 @@
+# Streamlit 全局配置
+# 改善 tool1-4 长时间运行后的连接稳定性
+
+[server]
+# 关闭文件保存时自动 rerun（避免意外触发重运行）
+runOnSave = false
+# 上传文件大小上限 (MB)
+maxUploadSize = 200
+# CORS 与 XSRF
+enableCors = false
+enableXsrfProtection = true
+
+[browser]
+# 关闭使用统计
+gatherUsageStats = false
+
+[runner]
+# 关闭魔法命令支持（轻微提升性能）
+magicEnabled = false

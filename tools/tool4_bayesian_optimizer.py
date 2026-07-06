@@ -21,6 +21,7 @@ import io
 import importlib
 import logging
 import contextlib
+import time
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
@@ -33,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 from program.step1_prepare_data import prepare_data
 from program.step2_calculate_factors import calc_factors, factor_calculation, pre_filter, post_filtering, daily_change
-from program.step3_select_fund import load_from_hdf, calculate_capital_growth
+from program.step3_select_fund import load_from_hdf, calculate_capital_growth, optimize_fund_data_index, build_slim_fund_data
 from program.step4_simulate_performance import evaluate_strategy_detailed
 from program.utils.cache_kit import (
     is_hdf_cache_stale,
@@ -100,6 +101,33 @@ def get_progress() -> tuple[int, int, float | None]:
     return _progress.get()
 
 
+# 控制事件（由 UI 通过 set_control_events 注入）
+# 模块级声明，确保 _objective 在 set_control_events 未调用前引用也不报 NameError
+_stop_event = None
+_pause_event = None
+
+
+def _should_stop() -> bool:
+    """优化循环调用，判断是否收到停止信号。"""
+    return _stop_event is not None and _stop_event.is_set()
+
+
+def _should_pause() -> bool:
+    """判断是否处于暂停状态（pause_event 存在且未 set 表示暂停）。"""
+    return _pause_event is not None and not _pause_event.is_set()
+
+
+def _wait_while_paused(study=None) -> bool:
+    """暂停时阻塞等待；收到停止信号则触发 study.stop() 并返回 True。"""
+    while _should_pause():
+        if _should_stop():
+            if study is not None:
+                study.stop()
+            return True
+        time.sleep(0.3)
+    return _should_stop()
+
+
 def set_control_events(stop_event=None, pause_event=None):
     """由 UI 设置停止/暂停事件，用于控制优化循环。"""
     global _stop_event, _pause_event
@@ -135,9 +163,90 @@ def _close_study_storage(study):
                     if callable(remove):
                         remove()
     except Exception:
-        pass
+        # P2-6: 原实现 except: pass 会静默吞掉异常，导致删除 db 文件失败时
+        # 无法定位原因（以为是 PermissionError，实际可能是 storage 结构变化）。
+        # 改为记录完整堆栈，便于排查。
+        logger.exception("关闭 study storage 失败（可能影响后续删除 db 文件）")
     import gc
     gc.collect()
+
+
+def _scan_resume_candidates(output_dir, study_name='fund_rotation_bayesian'):
+    """
+    扫描指定 output_dir 下所有可用的 Optuna study 断点续传候选。
+
+    用途：tool4 启动时调用，让用户选择是否使用历史缓存参数继续迭代。
+    行为：枚举 output_dir 下所有 .db 文件，对每个文件尝试 optuna.load_study，
+    返回带元信息的候选列表，按修改时间倒序（最新的在前）。
+
+    Parameters:
+        output_dir (str): tool4 的输出目录（包含 bayesian_study.db）
+        study_name (str): Optuna study 名（默认 fund_rotation_bayesian）
+
+    Returns:
+        list[dict]: 候选列表，每项含
+            - db_path: 完整路径
+            - study_name: study 名
+            - completed: 已完成 trial 数
+            - failed: 失败 trial 数
+            - best_value: 最优值（None 表示无完成 trial）
+            - mtime: 文件修改时间戳
+            - mtime_str: 可读时间字符串
+            - size_kb: 文件大小 KB
+    """
+    import glob
+    import time as _time
+
+    candidates = []
+    if not os.path.isdir(output_dir):
+        return candidates
+
+    # 扫描 .db 文件（含 bayesian_study.db 和任何其他 optuna 库）
+    for db_path in glob.glob(os.path.join(output_dir, '*.db')):
+        try:
+            storage = f'sqlite:///{db_path}'
+            study = optuna.load_study(study_name=study_name, storage=storage)
+            completed = sum(1 for t in study.trials
+                            if t.state == optuna.trial.TrialState.COMPLETE)
+            failed = sum(1 for t in study.trials
+                         if t.state == optuna.trial.TrialState.FAIL)
+            best_value = None
+            try:
+                if completed > 0:
+                    best_value = float(study.best_value)
+            except Exception:
+                best_value = None
+
+            mtime = os.path.getmtime(db_path)
+            candidates.append({
+                'db_path': db_path,
+                'study_name': study_name,
+                'completed': completed,
+                'failed': failed,
+                'best_value': best_value,
+                'mtime': mtime,
+                'mtime_str': _time.strftime('%Y-%m-%d %H:%M:%S', _time.localtime(mtime)),
+                'size_kb': os.path.getsize(db_path) / 1024,
+            })
+            # 关闭 storage 释放 SQLite 锁
+            _close_study_storage(study)
+        except Exception as e:
+            logger.debug(f"扫描 {db_path} 失败：{e}")
+            continue
+
+    # 按修改时间倒序（最新在前）
+    candidates.sort(key=lambda x: x['mtime'], reverse=True)
+    return candidates
+
+
+def _format_candidate_info(candidate):
+    """格式化候选条目为可读字符串（用于日志和 UI 列表展示）"""
+    best_str = (f"{candidate['best_value']:.4f}"
+                if candidate['best_value'] is not None else "N/A")
+    return (f"{os.path.basename(candidate['db_path'])} | "
+            f"已完成={candidate['completed']}, 失败={candidate['failed']}, "
+            f"最优={best_str}, 修改时间={candidate['mtime_str']}, "
+            f"大小={candidate['size_kb']:.1f}KB")
 
 
 # ====================================================================================================
@@ -149,7 +258,12 @@ OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 N_TRIALS = 151  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
-N_JOBS = 1      # 并行 trial 数量（设为 >1 可加速，但需注意 HDF 文件并发读取问题）
+# P2-2: 并行 trial 数量。_objective 已改为纯内存数据流（self.fund_data 只读共享，
+# build_slim_fund_data 列切片返回副本，calculate_capital_growth 不修改入参 fund_data，
+# skip_chart=True 规避 matplotlib 非线程安全），故 n_jobs>1 不会引发 HDF 并发读写或
+# pyplot 状态机冲突。但 Python GIL 限制下 CPU 密集型任务并行收益有限（主要来自
+# pandas/numpy 释放 GIL 的 C 扩展部分），建议先试 n_jobs=2~4 观察加速比。
+N_JOBS = 1
 # ====================================================================================================
 # 搜索空间配置
 # 开启的参数会参与联合优化，关闭的参数使用 config.py 中的默认值
@@ -207,6 +321,13 @@ DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1�
 # (1, 3) = 尝试单因子、双因子和三因子组合
 # 注意：组合数随因子数量指数增长，3因子组合在90个因子时有 C(90,3)=117480 种
 SF_COMBINATION_COUNT_RANGE = (2, 2)
+
+# 因子模式：'overlap'（重叠）或 'replace'（覆盖）
+# 'overlap': 保留原 config 中的因子，tool4 生成的因子与原因子重叠使用
+# 'replace': 用 tool4 生成的因子替换原 config 中同名因子（默认行为）
+SF_MODE = 'replace'          # 筛选因子模式
+PF_MODE = 'replace'          # 前置过滤因子模式
+POSTF_MODE = 'replace'       # 后置过滤因子模式
 
 _SF_COMBINATIONS = None  # 缓存筛选因子组合，避免重复计算
 
@@ -269,9 +390,14 @@ def _build_sf_combinations():
         if len(combos) >= 120:
             logger.warning(
                 f"筛选因子组合数已达 {len(combos)} 上限，"
-                f"截断至 120（当前 k={k}）"
+                f"随机采样至 120（当前 k={k}）"
             )
-            combos = combos[:120]
+            # P2-7: 原实现 combos[:120] 只取前 120 个，多因子组合时前 120 个
+            # 集中在字典序靠前的因子上，覆盖严重不均。改为随机采样保证均匀覆盖。
+            # 用固定种子保证同一配置下采样结果一致（可复现 + 不破坏断点续传一致性）。
+            rng = np.random.default_rng(42)
+            indices = rng.choice(len(combos), size=120, replace=False)
+            combos = [combos[i] for i in sorted(indices)]
             break
 
     logger.info(
@@ -282,6 +408,291 @@ def _build_sf_combinations():
 
     _SF_COMBINATIONS = combos
     return combos
+
+
+# ====================================================================================================
+# 统一因子池模式辅助函数
+# ====================================================================================================
+
+def _is_unified_mode():
+    """是否启用统一因子池模式"""
+    return USE_UNIFIED_FACTOR_SPACE
+
+
+def _get_unified_factor_infos(enabled_names):
+    """
+    获取统一因子池中指定角色启用的因子信息
+
+    Parameters:
+        enabled_names (list): 角色启用因子名列表（UNIFIED_SF_ENABLED / UNIFIED_PF_ENABLED / UNIFIED_POSTF_ENABLED）
+
+    Returns:
+        list: [(factor_name, param_range), ...]
+    """
+    if not _is_unified_mode():
+        return []
+    infos = []
+    for factor_name in enabled_names:
+        if factor_name not in UNIFIED_FACTOR_SPACE:
+            logger.warning(f"统一因子池中未找到因子 {factor_name}（角色启用列表配置错误，已跳过）")
+            continue
+        param_range = UNIFIED_FACTOR_SPACE[factor_name]
+        infos.append((factor_name, param_range))
+    return infos
+
+
+def _build_unified_sf_combinations():
+    """
+    构建统一模式下筛选因子组合列表
+
+    逻辑与 _build_sf_combinations 一致，但数据源来自 UNIFIED_SF_ENABLED + UNIFIED_FACTOR_SPACE。
+    返回的 combo 元素结构与旧模式一致：(factor_name, param_range, ascending_choices, weight_range)
+
+    若 UNIFIED_SF_ENABLE=False（筛选角色空间未启用搜索），返回空列表，
+    表示筛选角色完全采用 config 配置，不参与搜索。
+    """
+    global _UNIFIED_SF_COMBINATIONS
+    if _UNIFIED_SF_COMBINATIONS is not None:
+        return _UNIFIED_SF_COMBINATIONS
+
+    # 筛选角色空间未启用搜索：直接返回空列表
+    if not UNIFIED_SF_ENABLE:
+        logger.info("统一模式筛选角色空间未启用搜索（UNIFIED_SF_ENABLE=False），采用 config 配置")
+        _UNIFIED_SF_COMBINATIONS = []
+        return _UNIFIED_SF_COMBINATIONS
+
+    from itertools import combinations as itertools_combinations
+
+    infos = _get_unified_factor_infos(UNIFIED_SF_ENABLED)
+    # 给每个因子补齐 ascending_choices 和 weight_range（与旧模式 infos 结构对齐）
+    full_infos = [
+        (name, pr, UNIFIED_SF_ASCENDING_CHOICES, UNIFIED_SF_WEIGHT_RANGE)
+        for name, pr in infos
+    ]
+
+    min_count, max_count = SF_COMBINATION_COUNT_RANGE
+    combos = []
+    for k in range(min_count, max_count + 1):
+        if k == 1:
+            for info in full_infos:
+                combos.append((info,))
+        else:
+            for combo in itertools_combinations(full_infos, k):
+                combos.append(combo)
+        if len(combos) >= 120:
+            logger.warning(
+                f"统一模式筛选因子组合数已达 {len(combos)} 上限，"
+                f"随机采样至 120（当前 k={k}）"
+            )
+            rng = np.random.default_rng(42)
+            indices = rng.choice(len(combos), size=120, replace=False)
+            combos = [combos[i] for i in sorted(indices)]
+            break
+
+    logger.info(
+        f"统一模式筛选因子组合: {len(full_infos)} 个启用因子, "
+        f"组合数量范围 {SF_COMBINATION_COUNT_RANGE}, "
+        f"共 {len(combos)} 种组合"
+    )
+
+    _UNIFIED_SF_COMBINATIONS = combos
+    return combos
+
+
+def _build_cache_fingerprint_config():
+    """
+    构建缓存指纹配置对象（统一模式/旧模式分支）
+
+    修复历史遗漏：旧模式原指纹只含 SCREENING_FACTOR_SPACE，pre/post_filter 变更不触发缓存失效。
+    现扩展为三空间。统一模式含 UNIFIED_FACTOR_SPACE + 三角色 ENABLED 列表 + 三角色 ENABLE 开关
+    （enable 开关影响哪些因子会被预计算，必须纳入指纹）。
+    mode 不影响预计算（只影响采样时是否保留 base 因子），不纳入指纹。
+    """
+    if _is_unified_mode():
+        return {
+            'unified_space': UNIFIED_FACTOR_SPACE,
+            'sf_enabled': UNIFIED_SF_ENABLED,
+            'pf_enabled': UNIFIED_PF_ENABLED,
+            'postf_enabled': UNIFIED_POSTF_ENABLED,
+            'sf_enable': UNIFIED_SF_ENABLE,
+            'pf_enable': UNIFIED_PF_ENABLE,
+            'postf_enable': UNIFIED_POSTF_ENABLE,
+        }
+    return {
+        'screening': SCREENING_FACTOR_SPACE,
+        'pre_filter': PRE_FILTER_SPACE,
+        'post_filter': POST_FILTER_SPACE,
+    }
+
+
+def _build_expected_distributions():
+    """
+    构造当前配置下 _suggest_params 预期会生成的所有参数分布（P1-9）。
+
+    用于断点续传时与旧 study 的 first_trial.distributions 对比，检测搜索空间是否变化。
+    原实现只检查 sf_combo 的 choices 数量，无法发现以下变化导致的续传报错：
+      - SEARCH_SPACE 中某参数 low/high/step/choices 变化
+      - 启用/禁用因子导致参数键集合变化
+      - 因子的 param_range / param_choices / rule_choices 等变化
+
+    Returns:
+        dict: {param_name: optuna.distributions.BaseDistribution}
+    """
+    from optuna.distributions import (
+        IntDistribution, FloatDistribution, CategoricalDistribution,
+    )
+
+    dists = {}
+
+    # 1. SEARCH_SPACE（holding_period / max_holding_count / offset / reallocate_funds / ...）
+    for param_name, space in SEARCH_SPACE.items():
+        if not space.get('enable', False):
+            continue
+        if space['type'] == 'int':
+            dists[param_name] = IntDistribution(
+                low=space['low'], high=space['high'], step=space.get('step', 1),
+            )
+        elif space['type'] == 'float':
+            dists[param_name] = FloatDistribution(
+                low=space['low'], high=space['high'], step=space.get('step', None),
+            )
+        elif space['type'] == 'categorical':
+            dists[param_name] = CategoricalDistribution(choices=space['choices'])
+
+    if _is_unified_mode():
+        # === 统一因子池模式 ===
+        # 2. 筛选因子组合 + 每个因子的 param/asc/weight（仅 UNIFIED_SF_ENABLE=True 时生成）
+        if UNIFIED_SF_ENABLE:
+            combos = _build_unified_sf_combinations()
+            if combos:
+                dists['sf_combo'] = CategoricalDistribution(
+                    choices=[str(i) for i in range(len(combos))]
+                )
+            for factor_name in UNIFIED_SF_ENABLED:
+                if factor_name not in UNIFIED_FACTOR_SPACE:
+                    continue
+                pr = UNIFIED_FACTOR_SPACE[factor_name]
+                step = pr[2] if len(pr) > 2 else 1
+                dists[f'sf_{factor_name}_param'] = IntDistribution(low=pr[0], high=pr[1], step=step)
+                dists[f'sf_{factor_name}_asc'] = CategoricalDistribution(choices=UNIFIED_SF_ASCENDING_CHOICES)
+                dists[f'sf_{factor_name}_weight'] = FloatDistribution(
+                    low=UNIFIED_SF_WEIGHT_RANGE[0], high=UNIFIED_SF_WEIGHT_RANGE[1], step=0.1,
+                )
+
+        # 3. 前置过滤因子（仅 UNIFIED_PF_ENABLE=True 时生成；参数连续采样，rule/keep 独立配置）
+        if UNIFIED_PF_ENABLE:
+            for factor_name in UNIFIED_PF_ENABLED:
+                if factor_name not in UNIFIED_FACTOR_SPACE:
+                    continue
+                pr = UNIFIED_FACTOR_SPACE[factor_name]
+                step = pr[2] if len(pr) > 2 else 1
+                dists[f'pf_{factor_name}_param'] = IntDistribution(low=pr[0], high=pr[1], step=step)
+                dists[f'pf_{factor_name}_rule'] = CategoricalDistribution(choices=UNIFIED_PF_RULE_CHOICES)
+                dists[f'pf_{factor_name}_keep'] = CategoricalDistribution(choices=UNIFIED_PF_KEEP_CHOICES)
+
+        # 4. 后置过滤因子（仅 UNIFIED_POSTF_ENABLE=True 时生成；参数连续采样，rule/keep 独立配置）
+        if UNIFIED_POSTF_ENABLE:
+            for factor_name in UNIFIED_POSTF_ENABLED:
+                if factor_name not in UNIFIED_FACTOR_SPACE:
+                    continue
+                pr = UNIFIED_FACTOR_SPACE[factor_name]
+                step = pr[2] if len(pr) > 2 else 1
+                dists[f'postf_{factor_name}_param'] = IntDistribution(low=pr[0], high=pr[1], step=step)
+                dists[f'postf_{factor_name}_rule'] = CategoricalDistribution(choices=UNIFIED_POSTF_RULE_CHOICES)
+                dists[f'postf_{factor_name}_keep'] = CategoricalDistribution(choices=UNIFIED_POSTF_KEEP_CHOICES)
+
+        return dists
+
+    # === 旧模式（三独立空间） ===
+    # 2. 筛选因子组合 + 每个因子的 param/asc/weight
+    combos = _build_sf_combinations()
+    if combos:
+        dists['sf_combo'] = CategoricalDistribution(
+            choices=[str(i) for i in range(len(combos))]
+        )
+    # 注意：sf_{name}_param/asc/weight 是否被采样取决于 sf_combo 选中的组合，
+    # 不同组合中的因子不同。这里按所有启用因子生成预期分布，
+    # 若旧 study 中某因子从未被采样过（不在 first_trial.distributions 中），会在键集合对比时被发现。
+    for factor_name, space in SCREENING_FACTOR_SPACE.items():
+        if not _is_sf_enabled(space):
+            continue
+        if isinstance(space, tuple):
+            param_range = space
+            ascending_choices = DEFAULT_SF_ASCENDING_CHOICES
+            weight_range = DEFAULT_SF_WEIGHT_RANGE
+        else:
+            param_range = space.get('param_range', (10, 40))
+            ascending_choices = space.get('ascending_choices', DEFAULT_SF_ASCENDING_CHOICES)
+            weight_range = space.get('weight_range', DEFAULT_SF_WEIGHT_RANGE)
+        step = param_range[2] if len(param_range) > 2 else 1
+        dists[f'sf_{factor_name}_param'] = IntDistribution(
+            low=param_range[0], high=param_range[1], step=step,
+        )
+        dists[f'sf_{factor_name}_asc'] = CategoricalDistribution(choices=ascending_choices)
+        dists[f'sf_{factor_name}_weight'] = FloatDistribution(
+            low=weight_range[0], high=weight_range[1], step=0.1,
+        )
+
+    # 3. 前置过滤因子
+    for factor_name, space in PRE_FILTER_SPACE.items():
+        if not space.get('enable', False):
+            continue
+        dists[f'pf_{factor_name}_param'] = CategoricalDistribution(choices=space['param_choices'])
+        dists[f'pf_{factor_name}_rule'] = CategoricalDistribution(choices=space['rule_choices'])
+        dists[f'pf_{factor_name}_keep'] = CategoricalDistribution(choices=space['keep_condition_choices'])
+
+    # 4. 后置过滤因子
+    for factor_name, space in POST_FILTER_SPACE.items():
+        if not space.get('enable', False):
+            continue
+        dists[f'postf_{factor_name}_param'] = CategoricalDistribution(choices=space['param_choices'])
+        dists[f'postf_{factor_name}_rule'] = CategoricalDistribution(choices=space['rule_choices'])
+        dists[f'postf_{factor_name}_keep'] = CategoricalDistribution(choices=space['keep_condition_choices'])
+
+    return dists
+
+
+def _check_search_space_consistency(old_distributions):
+    """
+    对比旧 study 的参数分布与当前预期分布（P1-9）。
+
+    Parameters:
+        old_distributions (dict): first_trial.distributions
+
+    Returns:
+        tuple: (is_consistent, detail_str)
+            - is_consistent (bool): True 表示一致
+            - detail_str (str): 不一致时的详细描述（用于日志）
+    """
+    expected = _build_expected_distributions()
+    old_keys = set(old_distributions.keys())
+    expected_keys = set(expected.keys())
+
+    missing = expected_keys - old_keys   # 当前有但旧 study 没有
+    extra = old_keys - expected_keys     # 旧 study 有但当前没有
+    mismatched = []
+    for k in expected_keys & old_keys:
+        # 跳过 offset 的具体范围对比：offset 的 high = min(space['high'], holding_period 采样值)，
+        # 依赖第一个 trial 的 holding_period 实际采样结果，不同 trial 间可能不同，对比会产生误报
+        if k == 'offset':
+            continue
+        try:
+            if old_distributions[k] != expected[k]:
+                mismatched.append(k)
+        except Exception:
+            mismatched.append(k)
+
+    if not missing and not extra and not mismatched:
+        return True, ''
+
+    parts = []
+    if missing:
+        parts.append(f"新增参数键: {sorted(missing)}")
+    if extra:
+        parts.append(f"已移除参数键: {sorted(extra)}")
+    if mismatched:
+        parts.append(f"分布范围变化: {sorted(mismatched)}")
+    return False, '；'.join(parts)
 
 SCREENING_FACTOR_SPACE = {
     # === 趋势/动量类 ===
@@ -666,6 +1077,57 @@ POST_FILTER_SPACE = {
 }
 
 # ====================================================================================================
+# 统一因子池配置（可选）
+# 开启后，筛选/前置过滤/后置过滤三角色从同一因子集合中选取，避免重复计算
+# 通过 USE_UNIFIED_FACTOR_SPACE 开关切换；旧三空间配置保留作为备用
+# ====================================================================================================
+
+USE_UNIFIED_FACTOR_SPACE = False  # True=启用统一因子池；False=使用旧三独立空间
+
+# 统一因子池：定义因子 + 连续参数范围一次，三角色通过 ENABLED 列表选用
+# 格式: {因子名: (param_low, param_high, step)}
+# 三角色共享同一参数范围，避免同一 (因子名, param) 被重复计算
+UNIFIED_FACTOR_SPACE = {
+    # 'ER': (5, 50, 5),
+    # 'MaxDrawdown': (10, 40, 5),
+    # 'NATR_Pct': (10, 40, 5),
+}
+
+# 三角色启用的因子名列表（从 UNIFIED_FACTOR_SPACE 中选取）
+# 同一因子可同时出现在多个角色列表中（如 MaxDrawdown 既作 pre_filter 又作 post_filter）
+UNIFIED_SF_ENABLED = []     # 筛选因子启用列表
+UNIFIED_PF_ENABLED = []     # 前置过滤因子启用列表
+UNIFIED_POSTF_ENABLED = []  # 后置过滤因子启用列表
+
+# 三角色空间启用开关（不启用时该角色完全采用 config 配置，不参与搜索）
+# False = 该角色直接用 config.py 的因子配置，不从统一池采样
+# True  = 该角色从统一池采样（按下方 MODE 决定与 config 的关系）
+UNIFIED_SF_ENABLE = True    # 筛选角色空间启用搜索
+UNIFIED_PF_ENABLE = False   # 前置过滤角色空间启用搜索
+UNIFIED_POSTF_ENABLE = False  # 后置过滤角色空间启用搜索
+
+# 三角色覆盖/合并模式（仅在对应 UNIFIED_*_ENABLE=True 时生效）
+# 'replace': 覆盖 config 中同名因子（保留 config 中不同名的因子）
+# 'overlap': 与 config 因子合并搜索（保留 config 全部因子 + 统一池采样的因子）
+UNIFIED_SF_MODE = 'replace'        # 筛选角色模式
+UNIFIED_PF_MODE = 'replace'        # 前置过滤角色模式
+UNIFIED_POSTF_MODE = 'replace'     # 后置过滤角色模式
+
+# 筛选因子的排序方向和权重范围（统一模式下所有筛选因子共享）
+UNIFIED_SF_ASCENDING_CHOICES = [False, True]
+UNIFIED_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)
+
+# 前置过滤因子的过滤规则（保留独立配置，与后置过滤分离）
+UNIFIED_PF_RULE_CHOICES = ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80']
+UNIFIED_PF_KEEP_CHOICES = [True, False]
+
+# 后置过滤因子的过滤规则（保留独立配置，与前置过滤分离）
+UNIFIED_POSTF_RULE_CHOICES = ['pct:<50', 'pct:<70', 'pct:<80']
+UNIFIED_POSTF_KEEP_CHOICES = [True, False]
+
+_UNIFIED_SF_COMBINATIONS = None  # 统一模式下筛选因子组合缓存（与 _SF_COMBINATIONS 独立）
+
+# ====================================================================================================
 # 优化目标配置
 # ====================================================================================================
 
@@ -694,38 +1156,42 @@ class BayesianOptimizer:
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
         logger.info(f"正在加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
+        # P1-1: 设置 DatetimeIndex，让回测调仓日过滤走 searchsorted 快路径（O(log n)）
+        optimize_fund_data_index(self.fund_data)
         logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
 
     def _precalculate_factors(self):
-        """预计算搜索空间内所有可能的因子参数，避免回测时因子列缺失"""
+        """预计算搜索空间内所有可能的因子参数，避免回测时因子列缺失
+
+        统一因子池模式（USE_UNIFIED_FACTOR_SPACE=True）：三角色从 UNIFIED_FACTOR_SPACE
+        选取因子，按 (因子名, 参数集合) 去重计算，同一因子在多角色启用时只计算一次。
+
+        旧模式：三独立空间各自动态遍历，但同样用 factor_params_map 自然去重。
+        """
+        is_unified = _is_unified_mode()
         logger.info("\n" + "=" * 80)
-        logger.info("预计算搜索空间内的因子参数")
+        logger.info("预计算搜索空间内的因子参数" + ("（统一因子池模式）" if is_unified else ""))
         logger.info("=" * 80)
 
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         temp_hdf_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors_bayesian.h5')
         main_cache_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
 
-        # 修复 P0-1: 贝叶斯缓存新鲜度校验。
-        # 主缓存（fund_data_with_factors.h5）较新或 SCREENING_FACTOR_SPACE 变更时，
-        # 贝叶斯缓存视为过期，强制重新预计算，避免迭代结果与回测结果不一致。
-        sf_fingerprint = compute_config_fingerprint(SCREENING_FACTOR_SPACE)
+        # 修复 P0-1 + 历史遗漏: 贝叶斯缓存新鲜度校验。
+        # 旧指纹只含 SCREENING_FACTOR_SPACE，pre/post_filter 变更不触发失效；
+        # 现扩展为三空间（旧模式）或 UNIFIED_FACTOR_SPACE + 三 ENABLED 列表（统一模式）。
+        cache_fingerprint = compute_config_fingerprint(_build_cache_fingerprint_config())
 
-        if not is_hdf_cache_stale(temp_hdf_path, main_cache_path, sf_fingerprint):
+        if not is_hdf_cache_stale(temp_hdf_path, main_cache_path, cache_fingerprint):
             logger.info(
                 f"  发现有效贝叶斯缓存 ({os.path.getsize(temp_hdf_path) / 1024 / 1024:.1f} MB)，直接复用"
             )
             self.fund_data = load_from_hdf(temp_hdf_path)
             logger.info(f"  成功加载 {len(self.fund_data)} 只基金的预计算因子数据")
 
-            # 性能优化: 为每只基金设置 date 为 DatetimeIndex（保留 date 列），
+            # P1-1: 设置 DatetimeIndex（抽取为公共函数 optimize_fund_data_index），
             # 让 calculate_capital_growth 中的调仓日过滤能用 searchsorted (O(log n))
-            for symbol, df in self.fund_data.items():
-                if 'date' in df.columns and not isinstance(df.index, pd.DatetimeIndex):
-                    df = df.copy()
-                    df['date'] = pd.to_datetime(df['date'])
-                    df = df.sort_values('date').set_index('date', drop=False)
-                    self.fund_data[symbol] = df
+            optimize_fund_data_index(self.fund_data)
             logger.info(f"因子预计算完成（缓存复用），内存保留 {len(self.fund_data)} 只基金数据（已建立 date 索引）")
             return
 
@@ -735,60 +1201,55 @@ class BayesianOptimizer:
         else:
             logger.info("  未找到贝叶斯缓存，将从源数据重新预计算因子")
 
-        # 构建当前搜索空间所需的全部因子列名
-        required_cols = set()
-        for factor_name, space in SCREENING_FACTOR_SPACE.items():
-            if isinstance(space, tuple):
-                if len(space) == 2:
-                    param_low, param_high = space
-                    param_list = list(range(param_low, param_high + 1))
+        # 构建去重后的 (factor_name -> set(params)) 计算映射
+        # 同一因子名出现在多个空间/角色时，param 集合取并集，计算时只遍历一次
+        factor_params_map = {}
+
+        if is_unified:
+            # 统一模式：仅对 UNIFIED_*_ENABLE=True 的角色收集因子（未启用角色采用 config 配置，无需预计算）
+            # 同一因子名出现在多个角色时，param 集合取并集，计算时只遍历一次
+            role_specs = []
+            if UNIFIED_SF_ENABLE:
+                role_specs.append(UNIFIED_SF_ENABLED)
+            if UNIFIED_PF_ENABLE:
+                role_specs.append(UNIFIED_PF_ENABLED)
+            if UNIFIED_POSTF_ENABLE:
+                role_specs.append(UNIFIED_POSTF_ENABLED)
+            for role_enabled in role_specs:
+                for factor_name in role_enabled:
+                    if factor_name not in UNIFIED_FACTOR_SPACE:
+                        logger.warning(f"  统一因子池中未找到因子 {factor_name}，已跳过")
+                        continue
+                    pr = UNIFIED_FACTOR_SPACE[factor_name]
+                    if len(pr) == 2:
+                        param_list = list(range(pr[0], pr[1] + 1))
+                    else:
+                        param_list = list(range(pr[0], pr[1] + 1, pr[2]))
+                    factor_params_map.setdefault(factor_name, set()).update(param_list)
+        else:
+            # 旧模式：三空间独立收集，但用 factor_params_map 自然去重
+            for factor_name, space in SCREENING_FACTOR_SPACE.items():
+                if isinstance(space, tuple):
+                    pr = space
+                elif space.get('enable', DEFAULT_SF_ENABLE):
+                    pr = space.get('param_range', (10, 40))
                 else:
-                    param_low, param_high, step = space
-                    param_list = list(range(param_low, param_high + 1, step))
-            elif space.get('enable', DEFAULT_SF_ENABLE):
-                pr = space.get('param_range', (10, 40))
+                    continue
                 if len(pr) == 2:
-                    param_low, param_high = pr
-                    param_list = list(range(param_low, param_high + 1))
+                    param_list = list(range(pr[0], pr[1] + 1))
                 else:
-                    param_low, param_high, step = pr
-                    param_list = list(range(param_low, param_high + 1, step))
-            else:
-                continue
-            for param in param_list:
-                required_cols.add(f'{factor_name}_{param}')
+                    param_list = list(range(pr[0], pr[1] + 1, pr[2]))
+                factor_params_map.setdefault(factor_name, set()).update(param_list)
 
-        factors_to_calc = []
+            for factor_name, space in PRE_FILTER_SPACE.items():
+                if space.get('enable', False):
+                    factor_params_map.setdefault(factor_name, set()).update(space['param_choices'])
 
-        for factor_name, space in SCREENING_FACTOR_SPACE.items():
-            if isinstance(space, tuple):
-                if len(space) == 2:
-                    param_low, param_high = space
-                    param_list = list(range(param_low, param_high + 1))
-                else:
-                    param_low, param_high, step = space
-                    param_list = list(range(param_low, param_high + 1, step))
-            elif space.get('enable', DEFAULT_SF_ENABLE):
-                pr = space.get('param_range', (10, 40))
-                if len(pr) == 2:
-                    param_low, param_high = pr
-                    param_list = list(range(param_low, param_high + 1))
-                else:
-                    param_low, param_high, step = pr
-                    param_list = list(range(param_low, param_high + 1, step))
-            else:
-                continue
-            factors_to_calc.append(('screening', factor_name, param_list))
+            for factor_name, space in POST_FILTER_SPACE.items():
+                if space.get('enable', False):
+                    factor_params_map.setdefault(factor_name, set()).update(space['param_choices'])
 
-        for factor_name, space in PRE_FILTER_SPACE.items():
-            if space.get('enable', False):
-                factors_to_calc.append(('pre_filter', factor_name, space['param_choices']))
-
-        for factor_name, space in POST_FILTER_SPACE.items():
-            if space.get('enable', False):
-                factors_to_calc.append(('post_filter', factor_name, space['param_choices']))
-
-        if not factors_to_calc:
+        if not factor_params_map:
             logger.info("没有需要预计算的因子")
             return
 
@@ -797,8 +1258,10 @@ class BayesianOptimizer:
             if 'daily_change' not in df.columns:
                 self.fund_data[symbol] = daily_change(df)
 
-        for factor_type, factor_name, param_list in factors_to_calc:
-            logger.info(f"  {factor_name}: 强制重新计算 {len(param_list)} 个参数 {param_list}")
+        # 按因子名逐个计算（同一因子的所有 param 一次性遍历，避免重复 import）
+        for factor_name, param_set in factor_params_map.items():
+            param_list = sorted(param_set)
+            logger.info(f"  {factor_name}: 计算 {len(param_list)} 个参数 {param_list}")
 
             # 修复: 因子可能位于 factors/ 或 factors/Alpha_factors/ 子目录,
             # 兼容两种 import 路径, 避免在错误的路径上 continue
@@ -820,7 +1283,8 @@ class BayesianOptimizer:
                     col_name = f'{factor_name}_{param}'
                     try:
                         df = signal_func(df, param, col_name)
-                        df[col_name] = df[col_name].fillna(0)
+                        # P1-4: 不再 fillna(0)，保留 NaN 与回测 delete_pre_filter 语义一致
+                        # （NaN 在排序/过滤时被排除；填 0 会被当作"低值"参与排名，扭曲选股）
                     except Exception as e:
                         logging.getLogger('fund_rotation').exception(
                             "计算因子 %s (param=%s) 失败: %s", factor_name, param, e
@@ -829,15 +1293,10 @@ class BayesianOptimizer:
 
         self._save_precalculated_factors()
 
-        # 性能优化: 为每只基金设置 date 为 DatetimeIndex（保留 date 列），
+        # P1-1: 设置 DatetimeIndex（抽取为公共函数 optimize_fund_data_index），
         # 让 calculate_capital_growth 中的调仓日过滤能用 searchsorted (O(log n)) 替代
         # df[df['date'] < date] 的 O(n) 全扫描 + 不必要的 .copy()
-        for symbol, df in self.fund_data.items():
-            if 'date' in df.columns and not isinstance(df.index, pd.DatetimeIndex):
-                df = df.copy()
-                df['date'] = pd.to_datetime(df['date'])
-                df = df.sort_values('date').set_index('date', drop=False)
-                self.fund_data[symbol] = df
+        optimize_fund_data_index(self.fund_data)
         logger.info(f"因子预计算完成，内存保留 {len(self.fund_data)} 只基金数据（已建立 date 索引）")
 
     def _save_precalculated_factors(self):
@@ -855,16 +1314,20 @@ class BayesianOptimizer:
             with pd.HDFStore(temp_hdf_path, mode='w', complevel=9, complib='blosc') as store:
                 for symbol, df in self.fund_data.items():
                     df_clean = df.drop(columns=[c for c in future_columns if c in df.columns])
-                    store.put(str(symbol), df_clean, format='table')
+                    # P2-1: 改用 format='fixed'（默认），读写速度更快、文件更小。
+                    # 原用 format='table' 是为支持 partial query，但本缓存的读取路径
+                    # （load_from_hdf → store.get）是整体读取，不需要 table 的查询能力。
+                    # table 格式还会对列名/dtype 有限制并增加写入开销。
+                    store.put(str(symbol), df_clean, format='fixed')
             logger.info("预计算因子数据已保存")
 
-            # 修复 P0-3: 写入缓存 meta，供下次 _precalculate_factors 校验新鲜度。
-            # source=主缓存 mtime + fingerprint=SCREENING_FACTOR_SPACE，任一变更即失效。
+            # 修复 P0-3 + 历史遗漏: 写入缓存 meta，供下次 _precalculate_factors 校验新鲜度。
+            # fingerprint 覆盖所有会被预计算的因子空间（统一模式/旧模式分支）。
             main_cache_path = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
             write_hdf_cache_meta(
                 temp_hdf_path,
                 main_cache_path,
-                compute_config_fingerprint(SCREENING_FACTOR_SPACE),
+                compute_config_fingerprint(_build_cache_fingerprint_config()),
             )
         except Exception as e:
             logger.error(f"保存预计算因子数据失败: {e}")
@@ -910,33 +1373,10 @@ class BayesianOptimizer:
         temp_config = self._create_temp_config(trial_params)
         offset = trial_params.get('offset', 0)
 
-        # === 性能优化: 列裁剪 ===
+        # === 性能优化: 列裁剪（P1-2，抽取为公共函数 build_slim_fund_data）===
         # 贝叶斯缓存每只基金含 ~1120 个因子列，但单个 trial 只需 5-8 列。
         # 裁剪后避免调仓热循环中每次 .copy() 复制 1120 列的开销。
-        needed_cols = {'date', 'close'}
-
-        for factor_info in trial_params.get('screening_factors', []):
-            fn, _, fp, _ = factor_info
-            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
-
-        for factor_info in trial_params.get('pre_filter_factors', []):
-            fn, fp, _, _ = factor_info
-            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
-
-        for factor_info in trial_params.get('post_filter_factors', []):
-            fn, fp, _, _ = factor_info
-            needed_cols.add(f'{fn}_{fp}' if fp is not None and fp != 0 else fn)
-
-        if self.fund_data:
-            sample_df = next(iter(self.fund_data.values()))
-            if 'name' in sample_df.columns:
-                needed_cols.add('name')
-
-        slim_fund_data = {}
-        for symbol, df in self.fund_data.items():
-            available = [c for c in needed_cols if c in df.columns]
-            if available:
-                slim_fund_data[symbol] = df[available]
+        slim_fund_data = build_slim_fund_data(self.fund_data, temp_config.factor_config)
 
         try:
             capital_result = calculate_capital_growth(
@@ -976,8 +1416,9 @@ class BayesianOptimizer:
 
             return result
 
-        except Exception as e:
-            logger.debug(f"  回测失败: {str(e)}")
+        except Exception:
+            # P1-5: 用 logger.exception 记录完整堆栈，避免静默失败导致问题难定位
+            logger.exception(f"Trial 回测失败 (params={trial_params})")
             return None
 
     def _suggest_params(self, trial):
@@ -1012,10 +1453,97 @@ class BayesianOptimizer:
                     offset_list = getattr(self.base_config, 'offset_list', [0])
                     params[param_name] = offset_list[0] if offset_list else 0
 
+        if _is_unified_mode():
+            # === 统一因子池模式 ===
+            # 筛选因子：UNIFIED_SF_ENABLE=False 时直接用 config 配置；True 时按 UNIFIED_SF_MODE 决定 replace/overlap
+            base_screening = self.base_config.factor_config.get('screening_factors', [])
+
+            if not UNIFIED_SF_ENABLE:
+                # 筛选角色空间未启用搜索：完全采用 config 配置
+                screening_factors = base_screening.copy()
+            else:
+                enabled_sf_names = set(UNIFIED_SF_ENABLED)
+                if UNIFIED_SF_MODE == 'overlap':
+                    screening_factors = base_screening.copy()
+                else:  # 'replace'
+                    screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
+
+                combos = _build_unified_sf_combinations()
+                if combos:
+                    combo_labels = [str(i) for i in range(len(combos))]
+                    combo_choice = trial.suggest_categorical('sf_combo', combo_labels)
+                    combo_idx = int(combo_choice)
+                    selected_infos = combos[combo_idx]
+
+                    for factor_info in selected_infos:
+                        factor_name, param_range, ascending_choices, weight_range = factor_info
+                        step = param_range[2] if len(param_range) > 2 else 1
+                        param = trial.suggest_int(f'sf_{factor_name}_param', param_range[0], param_range[1], step=step)
+                        ascending = trial.suggest_categorical(f'sf_{factor_name}_asc', ascending_choices)
+                        weight = trial.suggest_float(f'sf_{factor_name}_weight', weight_range[0], weight_range[1], step=0.1)
+                        screening_factors.append((factor_name, ascending, param, weight))
+
+            params['screening_factors'] = screening_factors
+
+            # 前置过滤因子：UNIFIED_PF_ENABLE=False 时直接用 config；True 时按 UNIFIED_PF_MODE 决定 replace/overlap
+            base_pre_filter = self.base_config.factor_config.get('pre_filter_factors', [])
+
+            if not UNIFIED_PF_ENABLE:
+                pre_filter_factors = base_pre_filter.copy()
+            else:
+                enabled_pf_names = set(UNIFIED_PF_ENABLED)
+                if UNIFIED_PF_MODE == 'overlap':
+                    pre_filter_factors = base_pre_filter.copy()
+                else:  # 'replace'
+                    pre_filter_factors = [f for f in base_pre_filter if f[0] not in enabled_pf_names]
+
+                for factor_name in UNIFIED_PF_ENABLED:
+                    if factor_name not in UNIFIED_FACTOR_SPACE:
+                        continue
+                    pr = UNIFIED_FACTOR_SPACE[factor_name]
+                    step = pr[2] if len(pr) > 2 else 1
+                    param = trial.suggest_int(f'pf_{factor_name}_param', pr[0], pr[1], step=step)
+                    rule = trial.suggest_categorical(f'pf_{factor_name}_rule', UNIFIED_PF_RULE_CHOICES)
+                    keep = trial.suggest_categorical(f'pf_{factor_name}_keep', UNIFIED_PF_KEEP_CHOICES)
+                    pre_filter_factors.append((factor_name, param, rule, keep))
+
+            params['pre_filter_factors'] = pre_filter_factors
+
+            # 后置过滤因子：UNIFIED_POSTF_ENABLE=False 时直接用 config；True 时按 UNIFIED_POSTF_MODE 决定 replace/overlap
+            base_post_filter = self.base_config.factor_config.get('post_filter_factors', [])
+
+            if not UNIFIED_POSTF_ENABLE:
+                post_filter_factors = base_post_filter.copy()
+            else:
+                enabled_postf_names = set(UNIFIED_POSTF_ENABLED)
+                if UNIFIED_POSTF_MODE == 'overlap':
+                    post_filter_factors = base_post_filter.copy()
+                else:  # 'replace'
+                    post_filter_factors = [f for f in base_post_filter if f[0] not in enabled_postf_names]
+
+                for factor_name in UNIFIED_POSTF_ENABLED:
+                    if factor_name not in UNIFIED_FACTOR_SPACE:
+                        continue
+                    pr = UNIFIED_FACTOR_SPACE[factor_name]
+                    step = pr[2] if len(pr) > 2 else 1
+                    param = trial.suggest_int(f'postf_{factor_name}_param', pr[0], pr[1], step=step)
+                    rule = trial.suggest_categorical(f'postf_{factor_name}_rule', UNIFIED_POSTF_RULE_CHOICES)
+                    keep = trial.suggest_categorical(f'postf_{factor_name}_keep', UNIFIED_POSTF_KEEP_CHOICES)
+                    post_filter_factors.append((factor_name, param, rule, keep))
+
+            params['post_filter_factors'] = post_filter_factors
+
+            return params
+
+        # === 旧模式（三独立空间） ===
         # 筛选因子
         enabled_sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items() if _is_sf_enabled(v)}
         base_screening = self.base_config.factor_config.get('screening_factors', [])
-        screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
+
+        if SF_MODE == 'overlap':
+            screening_factors = base_screening.copy()
+        else:
+            screening_factors = [f for f in base_screening if f[0] not in enabled_sf_names]
 
         combos = _build_sf_combinations()
         if combos:
@@ -1037,7 +1565,11 @@ class BayesianOptimizer:
         # 前置过滤因子
         enabled_pf_names = {k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)}
         base_pre_filter = self.base_config.factor_config.get('pre_filter_factors', [])
-        pre_filter_factors = [f for f in base_pre_filter if f[0] not in enabled_pf_names]
+
+        if PF_MODE == 'overlap':
+            pre_filter_factors = base_pre_filter.copy()
+        else:
+            pre_filter_factors = [f for f in base_pre_filter if f[0] not in enabled_pf_names]
 
         for factor_name, space in PRE_FILTER_SPACE.items():
             if not space.get('enable', False):
@@ -1053,7 +1585,11 @@ class BayesianOptimizer:
         # 后置过滤因子
         enabled_postf_names = {k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)}
         base_post_filter = self.base_config.factor_config.get('post_filter_factors', [])
-        post_filter_factors = [f for f in base_post_filter if f[0] not in enabled_postf_names]
+
+        if POSTF_MODE == 'overlap':
+            post_filter_factors = base_post_filter.copy()
+        else:
+            post_filter_factors = [f for f in base_post_filter if f[0] not in enabled_postf_names]
 
         for factor_name, space in POST_FILTER_SPACE.items():
             if not space.get('enable', False):
@@ -1081,12 +1617,22 @@ class BayesianOptimizer:
         Returns:
             str: 'resume' / 'restart' / 'abort'
         """
-        # 非交互式环境（stdin 不是 TTY 或 BAYESIAN_FORCE_RESTART=1）自动选择继续优化
-        # 避免后台运行时卡死在 input()
+        # UI 模式 / 非交互式环境：避免卡死在 input()，根据环境变量自动决策
         import sys as _sys
-        if not _sys.stdin.isatty() or os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
+        is_ui_mode = os.environ.get('TOOL_UI_MODE', '') == '1'
+        force_restart = os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1'
+        ignore_history = os.environ.get('TOOL4_RESUME_CHOICE', '') == 'new'
+        is_non_tty = not _sys.stdin.isatty()
+
+        if is_ui_mode or is_non_tty or force_restart or ignore_history:
+            if force_restart or ignore_history:
+                logger.info(
+                    f"自动选择: 删除历史，从头重新优化 "
+                    f"(已完成 {completed} trials, 剩余 {remaining} trials)"
+                )
+                return 'restart'
             logger.info(
-                f"检测到非交互式环境，自动选择继续优化 "
+                f"自动选择: 继续优化（保留历史数据）"
                 f"(已完成 {completed} trials, 剩余 {remaining} trials)"
             )
             return 'resume'
@@ -1100,9 +1646,11 @@ class BayesianOptimizer:
             print(f"  状态:   已全部完成")
         print("=" * 80)
 
-        options = [
-            ('resume', '继续优化（保留历史数据）'),
-        ]
+        options = []
+        extra_resume_keys = {k for k, _ in (extra_options or [])}
+        if remaining > 0 and 'resume' not in extra_resume_keys:
+            # 还有未完成的 trials，且 extra_options 中没有 resume，显示默认"继续优化"选项
+            options.append(('resume', '继续优化（保留历史数据）'))
         if extra_options:
             options.extend(extra_options)
         options.append(('abort', '取消运行'))
@@ -1122,6 +1670,69 @@ class BayesianOptimizer:
             except (ValueError, EOFError, KeyboardInterrupt):
                 print("\n操作已取消")
                 return 'abort'
+
+    def _prompt_resume_candidate(self, candidates):
+        """
+        启动时断点续传候选选择：让用户从 candidates 列表里挑一个历史 study 继续，
+        或选择 'new' 忽略历史。
+
+        三种调用场景：
+        1. UI 模式：检查 env TOOL4_RESUME_CHOICE（UI widget 写入）。
+           值为 'new' / '0' / '' → 忽略历史；其他值如 '1','2' 选对应候选；
+           完整路径 → 选该路径对应的候选。
+        2. force_restart_env=True：返回 'new'（不弹窗，避免与 BAYESIAN_FORCE_RESTART 冲突）。
+        3. 命令行非 TTY：默认选最新的候选（most_recent），保证批处理可重入。
+        4. 命令行 TTY 交互：列选项 + input()。
+
+        Parameters:
+            candidates (list[dict]): _scan_resume_candidates 返回的候选列表
+
+        Returns:
+            str | dict: 'new' 忽略历史；或某个候选 dict
+        """
+        import sys as _sys
+
+        # 1) UI 模式：env 决策
+        choice = os.environ.get('TOOL4_RESUME_CHOICE', '').strip()
+        if choice:
+            if choice in ('new', '0', ''):
+                return 'new'
+            # 数字索引
+            if choice.isdigit():
+                idx = int(choice) - 1
+                if 0 <= idx < len(candidates):
+                    return candidates[idx]
+            # 完整路径匹配
+            for c in candidates:
+                if os.path.normpath(c['db_path']) == os.path.normpath(choice):
+                    return c
+            logger.warning(f"TOOL4_RESUME_CHOICE='{choice}' 无匹配候选，按 new 处理")
+            return 'new'
+
+        # 2) force_restart 模式：不使用历史
+        if os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
+            return 'new'
+
+        # 3) 非 TTY：默认选最新（最可能是上次的运行）
+        if not _sys.stdin.isatty():
+            logger.info(f"非交互模式：自动选择最新候选 {_format_candidate_info(candidates[0])}")
+            return candidates[0]
+
+        # 4) 交互模式：列选项 + input
+        while True:
+            try:
+                user_input = input(
+                    f"\n请选择 (0-{len(candidates)}): "
+                ).strip()
+                if user_input in ('0', 'new'):
+                    return 'new'
+                idx = int(user_input) - 1
+                if 0 <= idx < len(candidates):
+                    return candidates[idx]
+                print(f"无效选项，请输入 0-{len(candidates)}")
+            except (ValueError, EOFError, KeyboardInterrupt):
+                print("\n操作已取消，按 new 处理")
+                return 'new'
 
     def _check_bayesian_cache_consistency(self, bayesian_hdf_path):
         """
@@ -1157,8 +1768,10 @@ class BayesianOptimizer:
             # 2. 检查日期范围
             if cached_data:
                 sample_df = next(iter(cached_data.values()))
-                cache_min_date = sample_df['date'].min()
-                cache_max_date = sample_df['date'].max()
+                # P1-10: 统一转为 pd.Timestamp，避免 date 列为字符串时
+                # 与 expected_start/end (Timestamp) 比较报 TypeError 或得到错误结果
+                cache_min_date = pd.Timestamp(sample_df['date'].min())
+                cache_max_date = pd.Timestamp(sample_df['date'].max())
 
                 # 与 config.backtest_time_config 对比
                 time_config = getattr(self.base_config, 'backtest_time_config', {})
@@ -1252,6 +1865,16 @@ class BayesianOptimizer:
         return restored
 
     def _objective(self, trial):
+        # 检查停止/暂停信号（UI 控制按钮）
+        # 修复: 原实现 set_control_events 设置了事件但 _objective 从不检查，
+        # 导致 UI 停止/暂停按钮完全无效，优化跑完所有 N_TRIALS 才停。
+        if _should_stop():
+            trial.study.stop()
+            raise optuna.TrialPruned()
+        if _should_pause():
+            if _wait_while_paused(trial.study):
+                raise optuna.TrialPruned()
+
         params = self._suggest_params(trial)
 
         # 静默运行回测（所有 stdout 输出重定向丢弃）
@@ -1330,14 +1953,52 @@ class BayesianOptimizer:
         logger.info(f"搜索次数: {n_trials}")
         logger.info(f"并行度: {N_JOBS}")
         logger.info(f"基础参数搜索: {enabled_params}")
-        logger.info(f"筛选因子搜索: {enabled_sf}")
-        logger.info(f"前置过滤搜索: {enabled_pf}")
-        logger.info(f"后置过滤搜索: {enabled_postf}")
+        logger.info(f"筛选因子搜索: {enabled_sf} (模式: {SF_MODE})")
+        logger.info(f"前置过滤搜索: {enabled_pf} (模式: {PF_MODE})")
+        logger.info(f"后置过滤搜索: {enabled_postf} (模式: {POSTF_MODE})")
         logger.info("=" * 80)
 
         # SQLite 持久化存储，支持断点续传（放在因子预计算之前）
         db_path = os.path.join(OUTPUT_DIR, 'bayesian_study.db')
         storage = f'sqlite:///{db_path}'
+
+        # === 启动时扫描断点续传文件（新增）===
+        # 在加载固定路径 study 之前，先扫描 OUTPUT_DIR 下所有可用候选。
+        # 如果用户指定了 TOOL4_RESUME_CHOICE（UI 模式下由 widget 写入），
+        # 或命令行动作指定了 --resume-db，则使用该候选；否则弹窗让用户选择。
+        resume_choice = os.environ.get('TOOL4_RESUME_CHOICE', '').strip()
+        force_restart_env = os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1'
+        candidates = _scan_resume_candidates(OUTPUT_DIR)
+
+        # 过滤掉与目标 db_path 重复的，避免重复处理
+        candidates = [c for c in candidates if os.path.normpath(c['db_path']) != os.path.normpath(db_path)]
+
+        if candidates and not force_restart_env and not resume_choice:
+            # 存在其他历史 study 候选，提示用户选择
+            logger.info("\n" + "-" * 80)
+            logger.info(f"检测到 {len(candidates)} 个历史断点续传文件（来自 {OUTPUT_DIR}）：")
+            for i, c in enumerate(candidates, 1):
+                logger.info(f"  [{i}] {_format_candidate_info(c)}")
+            logger.info(f"  [0] 不使用历史缓存，从头开始新 study")
+            logger.info("-" * 80)
+
+            decision = self._prompt_resume_candidate(candidates)
+            if decision == 'new':
+                logger.info("选择：忽略历史缓存，从头开始新 study")
+                # 删除默认 db_path（如果存在），确保从头开始
+                if os.path.exists(db_path):
+                    logger.info(f"删除默认 study DB: {db_path}")
+                    os.remove(db_path)
+            elif decision and isinstance(decision, dict):
+                # 用户选择某个候选；用其 db_path 替换当前 db_path/storage
+                # 注意：optuna.load_study 通过 storage URL 定位 study，
+                # 所以最简单的方式是把当前 db_path 替换为该候选的 db_path。
+                logger.info(f"选择：使用历史缓存 {decision['db_path']}")
+                logger.info(f"  已完成 trials: {decision['completed']}, 最优: {decision['best_value']}")
+                db_path = decision['db_path']
+                storage = f'sqlite:///{db_path}'
+                # 用 env 标记，让后续 load_study 用同一个路径
+                os.environ['TOOL4_ACTIVE_DB_PATH'] = db_path
 
         # 环境变量 BAYESIAN_FORCE_RESTART=1 时强制删除旧 DB，全新运行
         if os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
@@ -1357,50 +2018,54 @@ class BayesianOptimizer:
             completed = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
             remaining = n_trials - completed
 
-            # === 搜索空间一致性检查 ===
-            # 如果参数分布变化（如因子组合数变化），续传会报错，需要提示用户
+            # === 搜索空间一致性检查（P1-9）===
+            # 原实现只检查 sf_combo 的 choices 数量，无法发现 SEARCH_SPACE 参数范围变化、
+            # 因子启用/禁用、因子 param_choices 变化等导致的续传报错。
+            # 改为对比所有参数键集合 + 每个参数的分布范围。
             if completed > 0:
-                current_combos = _build_sf_combinations()
-                current_combo_count = len(current_combos)
-
-                # 获取第一个 trial 的 sf_combo 参数分布
                 first_trial = study.trials[0]
-                sf_combo_dist = first_trial.distributions.get('sf_combo', None)
-                if sf_combo_dist is not None:
-                    old_combo_count = len(sf_combo_dist.choices)
-                    if old_combo_count != current_combo_count:
-                        logger.warning(
-                            f"搜索空间不一致: 旧 study 中 sf_combo 有 {old_combo_count} 种组合，"
-                            f"当前有 {current_combo_count} 种组合。"
-                            f"这通常是因为修改了因子配置。"
-                        )
-                        choice = self._prompt_resume(
-                            db_path, completed, remaining,
-                            extra_options=[('restart', '删除历史，使用新搜索空间重新优化')]
-                        )
-                        if choice == 'resume':
-                            logger.warning("继续续传可能会报错，建议选择重新开始")
-                        elif choice == 'restart':
-                            _close_study_storage(study)
-                            os.remove(db_path)
-                            logger.info(f"已删除旧库: {db_path}")
-                            raise _RestartStudy()
-                        else:
-                            logger.info("用户取消运行")
-                            self.study = study
-                            return study
+                is_consistent, detail = _check_search_space_consistency(
+                    first_trial.distributions
+                )
+                if not is_consistent:
+                    logger.warning(
+                        f"搜索空间不一致（{detail}）。"
+                        f"这通常是因为修改了 SEARCH_SPACE 或因子配置。"
+                    )
+                    choice = self._prompt_resume(
+                        db_path, completed, remaining,
+                        extra_options=[('restart', '删除历史，使用新搜索空间重新优化')]
+                    )
+                    if choice == 'resume':
+                        logger.warning("继续续传可能会报错，建议选择重新开始")
+                    elif choice == 'restart':
+                        _close_study_storage(study)
+                        os.remove(db_path)
+                        logger.info(f"已删除旧库: {db_path}")
+                        raise _RestartStudy()
+                    else:
+                        logger.info("用户取消运行")
+                        self.study = study
+                        return study
 
             if remaining <= 0:
                 logger.info(f"Study 已完成 {completed} trials（>= 目标 {n_trials}）")
-                # 已完成，询问是否重新开始
+                # 已完成，询问用户选择：追加更多 trials / 删除历史重新开始
                 choice = self._prompt_resume(
                     db_path, completed, remaining,
-                    extra_options=[('restart', '删除历史，从头重新优化')]
+                    extra_options=[
+                        ('restart', '删除历史，从头重新优化'),
+                        ('resume', f'保留历史，追加 {n_trials} 个新 trials'),
+                    ]
                 )
                 if choice == 'resume':
-                    self._restore_trial_results(study)
-                    self.study = study
-                    return study
+                    # 用户选择保留历史并追加新 trials
+                    logger.info(
+                        f"[追加优化] 已完成 {completed} trials，"
+                        f"追加 {n_trials} trials（用户设置的迭代次数），"
+                        f"预计总 trials: {completed + n_trials}"
+                    )
+                    resume_decision = 'resume'
                 elif choice == 'restart':
                     _close_study_storage(study)
                     os.remove(db_path)
@@ -1414,9 +2079,15 @@ class BayesianOptimizer:
                 # 还有未完成 trials，询问是否续传
                 choice = self._prompt_resume(db_path, completed, remaining)
                 if choice == 'resume':
-                    logger.info(f"[断点续传] 已完成 {completed} trials，还需 {remaining} trials")
+                    # 修复：保留用户传入的 n_trials（允许调整迭代次数），而非用 remaining 覆盖
+                    # Optuna 的 study.optimize(n_trials=X) 会新增 X 个 trials，
+                    # 所以直接使用用户传入的 n_trials，不需要计算 remaining
+                    logger.info(
+                        f"[断点续传] 已完成 {completed} trials，"
+                        f"追加 {n_trials} trials（用户设置的迭代次数），"
+                        f"预计总 trials: {completed + n_trials}"
+                    )
                     resume_decision = 'resume'
-                    n_trials = remaining
                 elif choice == 'restart':
                     _close_study_storage(study)
                     os.remove(db_path)
@@ -1451,6 +2122,8 @@ class BayesianOptimizer:
                     logger.info(f"[断点续传] 检测到已有的贝叶斯缓存，跳过因子预计算")
                     # 直接从缓存加载 fund_data 到内存
                     self.fund_data = load_from_hdf(bayesian_hdf_path)
+                    # P1-1: 续传分支也需设置 DatetimeIndex，否则回测走 O(n) 慢路径
+                    optimize_fund_data_index(self.fund_data)
                     logger.info(f"[断点续传] 已从缓存加载 {len(self.fund_data)} 只基金数据")
 
                 # 恢复历史 trial 结果
@@ -1496,6 +2169,8 @@ class BayesianOptimizer:
             )
             if os.path.exists(bayesian_hdf_path):
                 self.fund_data = load_from_hdf(bayesian_hdf_path)
+                # P1-1: 续传分支也需设置 DatetimeIndex，否则回测走 O(n) 慢路径
+                optimize_fund_data_index(self.fund_data)
 
         # catch=(Exception,): 单个 trial 失败时记录为 failed 而非终止整个优化
         study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS,

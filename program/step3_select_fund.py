@@ -18,7 +18,7 @@ except ImportError:
     print("❌ 警告: 未找到 wechat_notifier 模块，将不发送企业微信通知")
 
 # 修复 P2-07: 拆出 calculate_capital_growth / load_from_hdf 到 program/utils/capital_growth.py
-from program.utils.capital_growth import calculate_capital_growth, load_from_hdf
+from program.utils.capital_growth import calculate_capital_growth, load_from_hdf, optimize_fund_data_index, build_slim_fund_data
 
 
 def load_benchmark_data(config):
