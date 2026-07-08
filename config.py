@@ -35,11 +35,7 @@ pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
-    # ('Alpha_factors.Alpha_076', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
-#  ('MaxDrawdown', 30, 'pct:<30', False)
-    # ('SVWapBias', 21, 'pct:<70', False),  # 保留收盘价排名前50%的数据
-    # ('AvgAmount_Filter', (6, 800*10000), 'val:>=1', True),  
-    # ('TMV', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
+    ('Alpha_075', 30, 'pct:<50', False)
 
 ]
 
@@ -70,10 +66,7 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    # ('NATR_Pct', 20, 'pct:<40', True),  # 保留收盘价排名前50%的数据
-    # ('Ema7Slope', 25, 'rank:<=5', False),  # 保留收盘价排名前50%的数据
-    # ('ATR', 102, 'pct:<20', True),  # 保留收盘价排名前50%的数据
-    # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
+('Alpha_071', 15, 'pct:<80', True), ('Alpha_074', 10, 'pct:<50', True)    # ('AvgAmount_Filter', (5, 700*10000), 'val:>=1', True),  
     # ('MaxDrawdown', 20, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 50, 'pct:<30', False),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据
@@ -93,10 +86,10 @@ factor_config = {
 
 # 贝叶斯优化最优参数 (2026-07-02)
 holding_config = {
-    'holding_period': 14,  # 持仓周期（天数）
-    'max_holding_count': 4,  # 最大持仓基金数量
+    'holding_period': 18,  # 持仓周期（天数）
+    'max_holding_count': 5,  # 最大持仓基金数量
     'reallocate_funds': True,  # 是否启用资金重新分配（True:满仓模式, False:部分仓位模式）
-    'offset_list': [9],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
+    'offset_list': [13],  # 调仓起始偏移天数列表（[0]表示从第1天开始调仓）
     'min_shares': 100,  # 最小持仓股数（股票交易最小单位为1手=100股）
     'enable_min_shares': True,  # 始终启用，严格按A股100股取整规则
     'keep_holding_on_empty': False,  # 选不出基金时是否继续持有旧仓（True:继续持有, False:空仓转现金）

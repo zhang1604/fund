@@ -365,6 +365,14 @@ DEFAULT_SF_WEIGHT_RANGE = (0.1, 1.0, 0.1)  # 默认权重范围：最小值0.1�
 # 注意：组合数随因子数量指数增长，3因子组合在90个因子时有 C(90,3)=117480 种
 SF_COMBINATION_COUNT_RANGE = (2, 2)
 
+# 前置过滤因子组合数量范围：(最小, 最大)
+# 与筛选因子组合范围语义相同，限制前置过滤角色的因子数量
+PF_COMBINATION_COUNT_RANGE = (1, 1)
+
+# 后置过滤因子组合数量范围：(最小, 最大)
+# 与筛选因子组合范围语义相同，限制后置过滤角色的因子数量
+POSTF_COMBINATION_COUNT_RANGE = (1, 1)
+
 # 因子模式：'overlap'（重叠）或 'replace'（覆盖）
 # 'overlap': 保留原 config 中的因子，tool4 生成的因子与原因子重叠使用
 # 'replace': 用 tool4 生成的因子替换原 config 中同名因子（默认行为）
@@ -542,6 +550,122 @@ def _build_unified_sf_combinations():
     return combos
 
 
+def _build_unified_pf_combinations():
+    """
+    构建统一模式下前置过滤因子组合列表
+
+    逻辑与 _build_unified_sf_combinations 一致，但数据源来自 UNIFIED_PF_ENABLED + UNIFIED_FACTOR_SPACE，
+    且使用 PF_COMBINATION_COUNT_RANGE 控制组合数量。
+
+    返回的 combo 元素结构：(factor_name, param_range, rule_choices, keep_choices)
+
+    若 UNIFIED_PF_ENABLE=False，返回空列表，表示前置过滤角色完全采用 config 配置。
+    """
+    global _UNIFIED_PF_COMBINATIONS
+    if _UNIFIED_PF_COMBINATIONS is not None:
+        return _UNIFIED_PF_COMBINATIONS
+
+    if not UNIFIED_PF_ENABLE:
+        logger.info("统一模式前置过滤角色空间未启用搜索（UNIFIED_PF_ENABLE=False），采用 config 配置")
+        _UNIFIED_PF_COMBINATIONS = []
+        return _UNIFIED_PF_COMBINATIONS
+
+    from itertools import combinations as itertools_combinations
+
+    infos = _get_unified_factor_infos(UNIFIED_PF_ENABLED)
+    # 给每个因子补齐 rule_choices 和 keep_choices
+    full_infos = [
+        (name, pr, UNIFIED_PF_RULE_CHOICES, UNIFIED_PF_KEEP_CHOICES)
+        for name, pr in infos
+    ]
+
+    min_count, max_count = PF_COMBINATION_COUNT_RANGE
+    combos = []
+    for k in range(min_count, max_count + 1):
+        if k == 1:
+            for info in full_infos:
+                combos.append((info,))
+        else:
+            for combo in itertools_combinations(full_infos, k):
+                combos.append(combo)
+        if len(combos) >= 120:
+            logger.warning(
+                f"统一模式前置过滤因子组合数已达 {len(combos)} 上限，"
+                f"随机采样至 120（当前 k={k}）"
+            )
+            rng = np.random.default_rng(42)
+            indices = rng.choice(len(combos), size=120, replace=False)
+            combos = [combos[i] for i in sorted(indices)]
+            break
+
+    logger.info(
+        f"统一模式前置过滤因子组合: {len(full_infos)} 个启用因子, "
+        f"组合数量范围 {PF_COMBINATION_COUNT_RANGE}, "
+        f"共 {len(combos)} 种组合"
+    )
+
+    _UNIFIED_PF_COMBINATIONS = combos
+    return combos
+
+
+def _build_unified_postf_combinations():
+    """
+    构建统一模式下后置过滤因子组合列表
+
+    逻辑与 _build_unified_pf_combinations 一致，但数据源来自 UNIFIED_POSTF_ENABLED + UNIFIED_FACTOR_SPACE，
+    且使用 POSTF_COMBINATION_COUNT_RANGE 控制组合数量。
+
+    返回的 combo 元素结构：(factor_name, param_range, rule_choices, keep_choices)
+
+    若 UNIFIED_POSTF_ENABLE=False，返回空列表，表示后置过滤角色完全采用 config 配置。
+    """
+    global _UNIFIED_POSTF_COMBINATIONS
+    if _UNIFIED_POSTF_COMBINATIONS is not None:
+        return _UNIFIED_POSTF_COMBINATIONS
+
+    if not UNIFIED_POSTF_ENABLE:
+        logger.info("统一模式后置过滤角色空间未启用搜索（UNIFIED_POSTF_ENABLE=False），采用 config 配置")
+        _UNIFIED_POSTF_COMBINATIONS = []
+        return _UNIFIED_POSTF_COMBINATIONS
+
+    from itertools import combinations as itertools_combinations
+
+    infos = _get_unified_factor_infos(UNIFIED_POSTF_ENABLED)
+    # 给每个因子补齐 rule_choices 和 keep_choices
+    full_infos = [
+        (name, pr, UNIFIED_POSTF_RULE_CHOICES, UNIFIED_POSTF_KEEP_CHOICES)
+        for name, pr in infos
+    ]
+
+    min_count, max_count = POSTF_COMBINATION_COUNT_RANGE
+    combos = []
+    for k in range(min_count, max_count + 1):
+        if k == 1:
+            for info in full_infos:
+                combos.append((info,))
+        else:
+            for combo in itertools_combinations(full_infos, k):
+                combos.append(combo)
+        if len(combos) >= 120:
+            logger.warning(
+                f"统一模式后置过滤因子组合数已达 {len(combos)} 上限，"
+                f"随机采样至 120（当前 k={k}）"
+            )
+            rng = np.random.default_rng(42)
+            indices = rng.choice(len(combos), size=120, replace=False)
+            combos = [combos[i] for i in sorted(indices)]
+            break
+
+    logger.info(
+        f"统一模式后置过滤因子组合: {len(full_infos)} 个启用因子, "
+        f"组合数量范围 {POSTF_COMBINATION_COUNT_RANGE}, "
+        f"共 {len(combos)} 种组合"
+    )
+
+    _UNIFIED_POSTF_COMBINATIONS = combos
+    return combos
+
+
 def _build_cache_fingerprint_config():
     """
     构建缓存指纹配置对象（统一模式/旧模式分支）
@@ -622,8 +746,13 @@ def _build_expected_distributions():
                     low=UNIFIED_SF_WEIGHT_RANGE[0], high=UNIFIED_SF_WEIGHT_RANGE[1], step=0.1,
                 )
 
-        # 3. 前置过滤因子（仅 UNIFIED_PF_ENABLE=True 时生成；参数连续采样，rule/keep 独立配置）
+        # 3. 前置过滤因子（仅 UNIFIED_PF_ENABLE=True 时生成）
         if UNIFIED_PF_ENABLE:
+            pf_combos = _build_unified_pf_combinations()
+            if pf_combos:
+                dists['pf_combo'] = CategoricalDistribution(
+                    choices=[str(i) for i in range(len(pf_combos))]
+                )
             for factor_name in UNIFIED_PF_ENABLED:
                 if factor_name not in UNIFIED_FACTOR_SPACE:
                     continue
@@ -633,8 +762,13 @@ def _build_expected_distributions():
                 dists[f'pf_{factor_name}_rule'] = CategoricalDistribution(choices=UNIFIED_PF_RULE_CHOICES)
                 dists[f'pf_{factor_name}_keep'] = CategoricalDistribution(choices=UNIFIED_PF_KEEP_CHOICES)
 
-        # 4. 后置过滤因子（仅 UNIFIED_POSTF_ENABLE=True 时生成；参数连续采样，rule/keep 独立配置）
+        # 4. 后置过滤因子（仅 UNIFIED_POSTF_ENABLE=True 时生成）
         if UNIFIED_POSTF_ENABLE:
+            postf_combos = _build_unified_postf_combinations()
+            if postf_combos:
+                dists['postf_combo'] = CategoricalDistribution(
+                    choices=[str(i) for i in range(len(postf_combos))]
+                )
             for factor_name in UNIFIED_POSTF_ENABLED:
                 if factor_name not in UNIFIED_FACTOR_SPACE:
                     continue
@@ -1169,6 +1303,8 @@ UNIFIED_POSTF_RULE_CHOICES = ['pct:<50', 'pct:<70', 'pct:<80']
 UNIFIED_POSTF_KEEP_CHOICES = [True, False]
 
 _UNIFIED_SF_COMBINATIONS = None  # 统一模式下筛选因子组合缓存（与 _SF_COMBINATIONS 独立）
+_UNIFIED_PF_COMBINATIONS = None  # 统一模式下前置过滤因子组合缓存
+_UNIFIED_POSTF_COMBINATIONS = None  # 统一模式下后置过滤因子组合缓存
 
 # ====================================================================================================
 # 优化目标配置
@@ -1326,8 +1462,12 @@ class BayesianOptimizer:
                     col_name = f'{factor_name}_{param}'
                     try:
                         df = signal_func(df, param, col_name)
-                        # P1-4: 不再 fillna(0)，保留 NaN 与回测 delete_pre_filter 语义一致
-                        # （NaN 在排序/过滤时被排除；填 0 会被当作"低值"参与排名，扭曲选股）
+                        # 与 calc_factors 的 pre_filter/factor_calculation/post_filtering 保持一致：
+                        # 填充 NaN 为 0，确保贝叶斯缓存的因子值与主缓存完全一致，
+                        # 从而保证迭代结果可在独立回测中复现。
+                        # （若不 fillna，delete_pre_filter 会将 NaN 基金排除排名并跳过过滤，
+                        #  而 calc_factors 填 0 后该基金参与排名且可能被过滤，导致选股不同）
+                        df[col_name] = df[col_name].fillna(0)
                     except Exception as e:
                         logging.getLogger('fund_rotation').exception(
                             "计算因子 %s (param=%s) 失败: %s", factor_name, param, e
@@ -1528,7 +1668,7 @@ class BayesianOptimizer:
 
             params['screening_factors'] = screening_factors
 
-            # 前置过滤因子：UNIFIED_PF_ENABLE=False 时直接用 config；True 时按 UNIFIED_PF_MODE 决定 replace/overlap
+            # 前置过滤因子：UNIFIED_PF_ENABLE=False 时直接用 config；True 时按组合选择
             base_pre_filter = self.base_config.factor_config.get('pre_filter_factors', [])
 
             if not UNIFIED_PF_ENABLE:
@@ -1540,19 +1680,25 @@ class BayesianOptimizer:
                 else:  # 'replace'
                     pre_filter_factors = [f for f in base_pre_filter if f[0] not in enabled_pf_names]
 
-                for factor_name in UNIFIED_PF_ENABLED:
-                    if factor_name not in UNIFIED_FACTOR_SPACE:
-                        continue
-                    pr = UNIFIED_FACTOR_SPACE[factor_name]
-                    step = pr[2] if len(pr) > 2 else 1
-                    param = trial.suggest_int(f'pf_{factor_name}_param', pr[0], pr[1], step=step)
-                    rule = trial.suggest_categorical(f'pf_{factor_name}_rule', UNIFIED_PF_RULE_CHOICES)
-                    keep = trial.suggest_categorical(f'pf_{factor_name}_keep', UNIFIED_PF_KEEP_CHOICES)
-                    pre_filter_factors.append((factor_name, param, rule, keep))
+                # 修复: 使用组合选择，限制因子数量
+                pf_combos = _build_unified_pf_combinations()
+                if pf_combos:
+                    pf_combo_labels = [str(i) for i in range(len(pf_combos))]
+                    pf_combo_choice = trial.suggest_categorical('pf_combo', pf_combo_labels)
+                    pf_combo_idx = int(pf_combo_choice)
+                    selected_pf_infos = pf_combos[pf_combo_idx]
+
+                    for factor_info in selected_pf_infos:
+                        factor_name, param_range, rule_choices, keep_choices = factor_info
+                        step = param_range[2] if len(param_range) > 2 else 1
+                        param = trial.suggest_int(f'pf_{factor_name}_param', param_range[0], param_range[1], step=step)
+                        rule = trial.suggest_categorical(f'pf_{factor_name}_rule', rule_choices)
+                        keep = trial.suggest_categorical(f'pf_{factor_name}_keep', keep_choices)
+                        pre_filter_factors.append((factor_name, param, rule, keep))
 
             params['pre_filter_factors'] = pre_filter_factors
 
-            # 后置过滤因子：UNIFIED_POSTF_ENABLE=False 时直接用 config；True 时按 UNIFIED_POSTF_MODE 决定 replace/overlap
+            # 后置过滤因子：UNIFIED_POSTF_ENABLE=False 时直接用 config；True 时按组合选择
             base_post_filter = self.base_config.factor_config.get('post_filter_factors', [])
 
             if not UNIFIED_POSTF_ENABLE:
@@ -1564,15 +1710,21 @@ class BayesianOptimizer:
                 else:  # 'replace'
                     post_filter_factors = [f for f in base_post_filter if f[0] not in enabled_postf_names]
 
-                for factor_name in UNIFIED_POSTF_ENABLED:
-                    if factor_name not in UNIFIED_FACTOR_SPACE:
-                        continue
-                    pr = UNIFIED_FACTOR_SPACE[factor_name]
-                    step = pr[2] if len(pr) > 2 else 1
-                    param = trial.suggest_int(f'postf_{factor_name}_param', pr[0], pr[1], step=step)
-                    rule = trial.suggest_categorical(f'postf_{factor_name}_rule', UNIFIED_POSTF_RULE_CHOICES)
-                    keep = trial.suggest_categorical(f'postf_{factor_name}_keep', UNIFIED_POSTF_KEEP_CHOICES)
-                    post_filter_factors.append((factor_name, param, rule, keep))
+                # 修复: 使用组合选择，限制因子数量
+                postf_combos = _build_unified_postf_combinations()
+                if postf_combos:
+                    postf_combo_labels = [str(i) for i in range(len(postf_combos))]
+                    postf_combo_choice = trial.suggest_categorical('postf_combo', postf_combo_labels)
+                    postf_combo_idx = int(postf_combo_choice)
+                    selected_postf_infos = postf_combos[postf_combo_idx]
+
+                    for factor_info in selected_postf_infos:
+                        factor_name, param_range, rule_choices, keep_choices = factor_info
+                        step = param_range[2] if len(param_range) > 2 else 1
+                        param = trial.suggest_int(f'postf_{factor_name}_param', param_range[0], param_range[1], step=step)
+                        rule = trial.suggest_categorical(f'postf_{factor_name}_rule', rule_choices)
+                        keep = trial.suggest_categorical(f'postf_{factor_name}_keep', keep_choices)
+                        post_filter_factors.append((factor_name, param, rule, keep))
 
             params['post_filter_factors'] = post_filter_factors
 
@@ -1921,9 +2073,20 @@ class BayesianOptimizer:
         logger.info(f"Trial #{trial.number} 开始采样参数...")
         params = self._suggest_params(trial)
 
-        # 静默运行回测（所有 stdout 输出重定向丢弃）
-        logger.info(f"Trial #{trial.number} 回测中（持仓={params.get('holding_period', '-')}, "
-                     f"数量={params.get('max_holding_count', '-')}, 偏移={params.get('offset', '-')}）...")
+        # 修复: 仅显示参与搜索的基础参数；固定的参数已在启动日志列明，避免让人误以为
+        # 禁用搜索的 持仓/数量/偏移 仍在被 Optuna 迭代。
+        searched_base_parts = []
+        if SEARCH_SPACE.get('holding_period', {}).get('enable', False):
+            searched_base_parts.append(f"持仓={params.get('holding_period', '-')}")
+        if SEARCH_SPACE.get('max_holding_count', {}).get('enable', False):
+            searched_base_parts.append(f"数量={params.get('max_holding_count', '-')}")
+        if SEARCH_SPACE.get('offset', {}).get('enable', False):
+            searched_base_parts.append(f"偏移={params.get('offset', '-')}")
+        if searched_base_parts:
+            base_log = "、".join(searched_base_parts)
+            logger.info(f"Trial #{trial.number} 回测中（{base_log}）...")
+        else:
+            logger.info(f"Trial #{trial.number} 回测中（基础参数已固定，仅搜索因子参数）...")
         with contextlib.redirect_stdout(io.StringIO()):
             result = self._run_single_backtest(params)
 
@@ -1963,21 +2126,33 @@ class BayesianOptimizer:
             target_value = result.get(OPTIMIZATION_TARGET, 0)
 
         # Trial 摘要在 redirect_stdout 块外打印，用户可见
-        # 修复: 筛选因子名称过滤条件改为同时匹配 tuple 和 dict 类型
-        sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items()
-                    if isinstance(v, tuple) or (isinstance(v, dict) and v.get('enable', False))}
+        # 修复: 统一模式下从 UNIFIED_SF_ENABLED 取因子名集合；旧模式下保留原逻辑。
+        # 原实现统一模式仍读 SCREENING_FACTOR_SPACE（文件默认值，可能为空或含过期因子），
+        # 导致 sf_str 过滤不出任何因子，trial 摘要看不到本次搜索的因子。
+        if _is_unified_mode():
+            sf_names = set(UNIFIED_SF_ENABLED) if UNIFIED_SF_ENABLE else set()
+        else:
+            sf_names = {k for k, v in SCREENING_FACTOR_SPACE.items()
+                         if isinstance(v, tuple) or (isinstance(v, dict) and v.get('enable', False))}
         sf_str = ', '.join([f"{f[0]}({f[2]},{f[3]})" for f in params.get('screening_factors', [])
                            if f[0] in sf_names])
+        # 修复: 摘要中基础参数仅展示参与搜索的项；固定的不重复打印（启动日志已列明）。
+        base_summary_parts = []
+        if SEARCH_SPACE.get('holding_period', {}).get('enable', False):
+            base_summary_parts.append(f"周期={params.get('holding_period', '-')}")
+        if SEARCH_SPACE.get('max_holding_count', {}).get('enable', False):
+            base_summary_parts.append(f"持仓={params.get('max_holding_count', '-')}")
+        if SEARCH_SPACE.get('offset', {}).get('enable', False):
+            base_summary_parts.append(f"偏移={params.get('offset', '-')}")
+        base_summary = (" | " + " | ".join(base_summary_parts)) if base_summary_parts else ""
         logger.info(
             f"Trial #{trial.number:3d} | "
             f"{OPTIMIZATION_TARGET}={target_value:.4f} | "
             f"净值={result['cumulative_net_value']:.2f} | "
             f"年化={result['annual_return']:.2f}% | "
             f"回撤={result['max_drawdown']:.2f}% | "
-            f"夏普={result['sharpe_ratio']:.2f} | "
-            f"周期={params.get('holding_period', '-')} | "
-            f"持仓={params.get('max_holding_count', '-')} | "
-            f"偏移={params.get('offset', '-')}"
+            f"夏普={result['sharpe_ratio']:.2f}"
+            f"{base_summary}"
             f"{' | 因子=' + sf_str if sf_str else ''}"
         )
 
@@ -1991,17 +2166,55 @@ class BayesianOptimizer:
         logger.info("=" * 80)
 
         enabled_params = [k for k, v in SEARCH_SPACE.items() if v.get('enable', False)]
-        enabled_sf = [k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, tuple) or v.get('enable', False)]
-        enabled_pf = [k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)]
-        enabled_postf = [k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)]
+        # 修复: 统一模式下从 UNIFIED_*_ENABLED 读取真实搜索的因子列表，
+        # 旧 SCREENING_FACTOR_SPACE 在统一模式下是文件默认值（可能含已注释/过期因子），
+        # 会让启动日志显示与实际预计算/搜索完全不同的因子，误导用户。
+        if _is_unified_mode():
+            enabled_sf = list(UNIFIED_SF_ENABLED) if UNIFIED_SF_ENABLE else []
+            enabled_pf = list(UNIFIED_PF_ENABLED) if UNIFIED_PF_ENABLE else []
+            enabled_postf = list(UNIFIED_POSTF_ENABLED) if UNIFIED_POSTF_ENABLE else []
+            active_sf_mode = UNIFIED_SF_MODE
+            active_pf_mode = UNIFIED_PF_MODE
+            active_postf_mode = UNIFIED_POSTF_MODE
+            mode_label = "统一因子池模式"
+        else:
+            enabled_sf = [k for k, v in SCREENING_FACTOR_SPACE.items() if isinstance(v, tuple) or v.get('enable', False)]
+            enabled_pf = [k for k, v in PRE_FILTER_SPACE.items() if v.get('enable', False)]
+            enabled_postf = [k for k, v in POST_FILTER_SPACE.items() if v.get('enable', False)]
+            active_sf_mode = SF_MODE
+            active_pf_mode = PF_MODE
+            active_postf_mode = POSTF_MODE
+            mode_label = "独立空间模式"
+
+        # 修复: 列出未参与搜索的基础参数及其固定值（来自 base_config），
+        # 让用户明确这些参数不会被 Optuna 采样，避免把 trial 日志里的 持仓/数量/偏移
+        # 误认为是在被迭代。
+        fixed_base_params = {}
+        for param_name, space in SEARCH_SPACE.items():
+            if space.get('enable', False):
+                continue
+            if param_name == 'holding_period':
+                fixed_base_params[param_name] = getattr(self.base_config, 'holding_period', 10)
+            elif param_name == 'max_holding_count':
+                fixed_base_params[param_name] = getattr(self.base_config, 'max_holding_count', 10)
+            elif param_name == 'offset':
+                offset_list = getattr(self.base_config, 'offset_list', [0])
+                fixed_base_params[param_name] = offset_list[0] if offset_list else 0
+            elif param_name == 'reallocate_funds':
+                fixed_base_params[param_name] = getattr(self.base_config, 'reallocate_funds', True)
+            elif param_name == 'keep_holding_on_empty':
+                fixed_base_params[param_name] = getattr(self.base_config, 'keep_holding_on_empty', True)
 
         logger.info(f"优化目标: {OPTIMIZATION_TARGET} ({OPTIMIZATION_DIRECTION})")
         logger.info(f"搜索次数: {n_trials}")
         logger.info(f"并行度: {N_JOBS}")
+        logger.info(f"因子配置模式: {mode_label}")
         logger.info(f"基础参数搜索: {enabled_params}")
-        logger.info(f"筛选因子搜索: {enabled_sf} (模式: {SF_MODE})")
-        logger.info(f"前置过滤搜索: {enabled_pf} (模式: {PF_MODE})")
-        logger.info(f"后置过滤搜索: {enabled_postf} (模式: {POSTF_MODE})")
+        if fixed_base_params:
+            logger.info(f"基础参数固定(未参与搜索, 取自 config): {fixed_base_params}")
+        logger.info(f"筛选因子搜索: {enabled_sf} (模式: {active_sf_mode})")
+        logger.info(f"前置过滤搜索: {enabled_pf} (模式: {active_pf_mode})")
+        logger.info(f"后置过滤搜索: {enabled_postf} (模式: {active_postf_mode})")
         logger.info("=" * 80)
 
         # SQLite 持久化存储，支持断点续传（放在因子预计算之前）

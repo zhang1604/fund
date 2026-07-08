@@ -407,18 +407,45 @@ def main():
             with col2:
                 uni_postf_keep_false = st.checkbox("删除满足 (False)", value=True, key='tool4_uni_postf_kf')
 
-            col1, col2 = st.columns(2)
+            st.markdown("**三角色组合数范围**（控制各角色实际采样的因子数量）")
+            st.caption("组合数范围 (min, max) 决定每个 trial 采样多少个因子。例如 (2,2)=双因子组合，(1,1)=单因子。")
+            col1, col2, col3 = st.columns(3)
             with col1:
-                combo_min = st.number_input(
-                    "组合数最小值", value=2, min_value=1, step=1,
-                    help="SF_COMBINATION_COUNT_RANGE: (min, max)。1=单因子，2=双因子组合 ...",
-                    key='tool4_combo_min',
+                sf_combo_min = st.number_input(
+                    "筛选组合数最小", value=2, min_value=1, step=1,
+                    disabled=not uni_sf_enable,
+                    key='tool4_sf_combo_min',
+                )
+                sf_combo_max = st.number_input(
+                    "筛选组合数最大", value=2, min_value=1, step=1,
+                    disabled=not uni_sf_enable,
+                    key='tool4_sf_combo_max',
                 )
             with col2:
-                combo_max = st.number_input(
-                    "组合数最大值", value=2, min_value=1, step=1,
-                    key='tool4_combo_max',
+                pf_combo_min = st.number_input(
+                    "前置过滤组合数最小", value=1, min_value=1, step=1,
+                    disabled=not uni_pf_enable,
+                    key='tool4_pf_combo_min',
                 )
+                pf_combo_max = st.number_input(
+                    "前置过滤组合数最大", value=1, min_value=1, step=1,
+                    disabled=not uni_pf_enable,
+                    key='tool4_pf_combo_max',
+                )
+            with col3:
+                postf_combo_min = st.number_input(
+                    "后置过滤组合数最小", value=1, min_value=1, step=1,
+                    disabled=not uni_postf_enable,
+                    key='tool4_postf_combo_min',
+                )
+                postf_combo_max = st.number_input(
+                    "后置过滤组合数最大", value=1, min_value=1, step=1,
+                    disabled=not uni_postf_enable,
+                    key='tool4_postf_combo_max',
+                )
+            # 保留旧变量名兼容性（旧模式下使用）
+            combo_min = sf_combo_min
+            combo_max = sf_combo_max
     else:
         with st.expander("筛选因子空间 (SCREENING_FACTOR_SPACE)", expanded=False):
             config_sf = config_factors['screening']
@@ -686,6 +713,7 @@ def main():
             kho_choices = [True, False]
         search_space['keep_holding_on_empty'] = _build_categorical_space(kho_enable, kho_choices)
 
+        # 旧模式组合数范围（使用 combo_min/combo_max 变量）
         combo_min_val = int(combo_min)
         combo_max_val = int(combo_max)
         if combo_max_val < combo_min_val:
@@ -695,10 +723,26 @@ def main():
         tool4.N_TRIALS = int(n_trials)
         tool4.N_JOBS = int(n_jobs)
         tool4.SEARCH_SPACE = search_space
-        tool4.SF_COMBINATION_COUNT_RANGE = (combo_min_val, combo_max_val)
 
         if use_unified:
             # === 统一因子池模式 ===
+            # 三角色组合数范围设置
+            sf_combo_min_val = int(sf_combo_min)
+            sf_combo_max_val = int(sf_combo_max)
+            if sf_combo_max_val < sf_combo_min_val:
+                sf_combo_max_val = sf_combo_min_val
+            pf_combo_min_val = int(pf_combo_min)
+            pf_combo_max_val = int(pf_combo_max)
+            if pf_combo_max_val < pf_combo_min_val:
+                pf_combo_max_val = pf_combo_min_val
+            postf_combo_min_val = int(postf_combo_min)
+            postf_combo_max_val = int(postf_combo_max)
+            if postf_combo_max_val < postf_combo_min_val:
+                postf_combo_max_val = postf_combo_min_val
+
+            tool4.SF_COMBINATION_COUNT_RANGE = (sf_combo_min_val, sf_combo_max_val)
+            tool4.PF_COMBINATION_COUNT_RANGE = (pf_combo_min_val, pf_combo_max_val)
+            tool4.POSTF_COMBINATION_COUNT_RANGE = (postf_combo_min_val, postf_combo_max_val)
             # 构建统一池 dict {因子名: (low, high, step)}
             unified_space = {}
             if unified_factors:
@@ -764,12 +808,16 @@ def main():
             tool4.UNIFIED_PF_KEEP_CHOICES = uni_pf_keep_choices
             tool4.UNIFIED_POSTF_RULE_CHOICES = uni_postf_rule_list
             tool4.UNIFIED_POSTF_KEEP_CHOICES = uni_postf_keep_choices
-            # 清空两个组合缓存，避免模式切换时残留
+            # 清空所有组合缓存，避免模式切换时残留
             tool4._UNIFIED_SF_COMBINATIONS = None
+            tool4._UNIFIED_PF_COMBINATIONS = None
+            tool4._UNIFIED_POSTF_COMBINATIONS = None
             tool4._SF_COMBINATIONS = None
         else:
             # === 旧模式（三独立空间） ===
             tool4.USE_UNIFIED_FACTOR_SPACE = False
+            # 旧模式只有筛选因子有组合数限制
+            tool4.SF_COMBINATION_COUNT_RANGE = (combo_min_val, combo_max_val)
 
             sf_asc_choices = []
             if sf_asc_false:
@@ -818,9 +866,11 @@ def main():
             tool4.SCREENING_FACTOR_SPACE = sf_space
             tool4.PRE_FILTER_SPACE = pf_space
             tool4.POST_FILTER_SPACE = postf_space
-            # 清空两个组合缓存，避免模式切换时残留
+            # 清空所有组合缓存，避免模式切换时残留
             tool4._SF_COMBINATIONS = None
             tool4._UNIFIED_SF_COMBINATIONS = None
+            tool4._UNIFIED_PF_COMBINATIONS = None
+            tool4._UNIFIED_POSTF_COMBINATIONS = None
 
         # 标记 UI 模式，避免 _prompt_resume 调用 input() 导致 EOFError
         os.environ['TOOL_UI_MODE'] = '1'
