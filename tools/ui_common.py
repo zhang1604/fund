@@ -536,6 +536,317 @@ def get_all_factor_names() -> list[str]:
     return top + alpha
 
 
+def _group_factors_by_prefix(factors: list[str]) -> dict[str, list[str]]:
+    """按前缀分组因子，用于批量选择。
+
+    Alpha_001-099 → "Alpha_0xx"
+    Alpha_100-199 → "Alpha_1xx"
+    其他          → "其他因子"
+    """
+    groups: dict[str, list[str]] = {}
+    for f in factors:
+        if f.startswith('Alpha_'):
+            num = f[6:]
+            if len(num) >= 3 and num[0].isdigit():
+                prefix = f"Alpha_{num[0]}xx"
+            else:
+                prefix = "Alpha_其他"
+        else:
+            prefix = "其他因子"
+        groups.setdefault(prefix, []).append(f)
+
+    for k in groups:
+        groups[k].sort()
+    return groups
+
+
+# ====================================================================================================
+# 因子角色分类
+# ====================================================================================================
+# 基于因子名称关键词自动判断因子适合的角色：
+# - screening（筛选因子）: 有方向性，适合排序打分（动量、趋势、振荡器、乖离等）
+# - pre_filter（前置过滤）: 粗筛，排除不合格基金（成交量、流动性、换手率等）
+# - post_filter（后置过滤）: 风险/异常剔除（回撤、波动率、ATR 等）
+#
+# 分类为"推荐"而非"强制"，用户可根据策略自由选择。
+# 因子可能适合多个角色，返回列表。
+
+_FACTOR_PRE_FILTER_KEYWORDS = [
+    'Filter', 'Amount', 'Volume', 'Turnover', 'ILLIQ', 'ILLQ', 'Mcap',
+    'MAAMT', 'VolumeMean', 'QuoteVolume', 'MarketVolume',
+    'WeightedFrequency', 'NatGator', 'CirculatingMcap', 'VolumeUP',
+    'Volume_Ratio', 'VolumeStdRatio', 'VolumeUpTimeRatio', 'Volume_RS',
+    'UpTimeRatio',
+]
+
+_FACTOR_POST_FILTER_KEYWORDS = [
+    'Drawdown', 'Volatility', 'ATR', 'NATR', 'Vlt', 'Std', 'Rejection',
+    'DownTime', 'Hdd', 'AmtShk', 'BearishComposite', 'VAB_Peak',
+    'ResidualVolatility', 'Zfstd', 'ZfAbsMean', 'MaxDrawdown',
+]
+
+_FACTOR_ROLE_LABELS = {
+    'screening': '🔍 筛选因子',
+    'pre_filter': '🔧 前置过滤',
+    'post_filter': '⚠️ 后置过滤',
+}
+
+
+def classify_factor_role(factor_name: str) -> list[str]:
+    """返回因子适合的角色列表。
+
+    基于因子名称关键词匹配，返回一个或多个角色。
+    未匹配任何关键词的因子默认归为 ['screening']。
+
+    Parameters:
+        factor_name: 因子名称（如 'ER', 'Alpha_001', 'MaxDrawdown'）
+
+    Returns:
+        角色列表，如 ['screening'] 或 ['pre_filter', 'post_filter']
+    """
+    roles: list[str] = []
+    name_lower = factor_name.lower()
+
+    # 检查前置过滤关键词
+    for kw in _FACTOR_PRE_FILTER_KEYWORDS:
+        if kw.lower() in name_lower:
+            roles.append('pre_filter')
+            break
+
+    # 检查后置过滤关键词
+    for kw in _FACTOR_POST_FILTER_KEYWORDS:
+        if kw.lower() in name_lower:
+            roles.append('post_filter')
+            break
+
+    # 如果没有匹配任何关键词，默认为筛选因子
+    if not roles:
+        roles.append('screening')
+
+    return roles
+
+
+def get_factors_by_role(factor_names: list[str]) -> dict[str, list[str]]:
+    """将因子列表按角色分组。
+
+    Parameters:
+        factor_names: 因子名称列表
+
+    Returns:
+        {'screening': [...], 'pre_filter': [...], 'post_filter': [...]}
+        一个因子可能出现在多个角色中。
+    """
+    result: dict[str, list[str]] = {
+        'screening': [], 'pre_filter': [], 'post_filter': [],
+    }
+    for name in factor_names:
+        for role in classify_factor_role(name):
+            result[role].append(name)
+    for role in result:
+        result[role].sort()
+    return result
+
+
+def render_factor_selector(
+    label: str,
+    all_factors: list[str],
+    default: list[str] | None = None,
+    key: str = 'factor_selector',
+    disabled: bool = False,
+    help: str | None = None,
+) -> list[str]:
+    """带批量选择 + 角色分类的因子多选组件。
+
+    在 st.multiselect 上方提供：
+    - 角色筛选标签页（全部 / 筛选 / 前置过滤 / 后置过滤）
+    - 搜索框 + 「选匹配」/「加匹配」按钮
+    - 全选 / 清空 / 反选
+    - 按前缀分组（Alpha_0xx, Alpha_1xx, ...）一键添加
+    - 按角色分组一键添加
+
+    Parameters:
+        label: multiselect 标签
+        all_factors: 全部可选因子
+        default: 默认选中因子
+        key: session_state key（需全局唯一）
+        disabled: 是否禁用
+        help: 帮助文本
+
+    Returns:
+        选中的因子列表
+    """
+    if default is None:
+        default = []
+
+    # 初始化 session_state
+    if key not in st.session_state:
+        st.session_state[key] = list(default)
+
+    current_selection: list[str] = st.session_state.get(key, list(default))
+
+    # ---- 角色分类 ----
+    role_groups = get_factors_by_role(all_factors)
+    role_filter_key = f'{key}_role_filter'
+    if role_filter_key not in st.session_state:
+        st.session_state[role_filter_key] = 'all'
+
+    # ---- 第一行：角色筛选标签 ----
+    role_tabs = st.columns(4)
+    with role_tabs[0]:
+        if st.button(
+            f"全部 ({len(all_factors)})",
+            key=f'{key}_role_all',
+            disabled=disabled,
+            use_container_width=True,
+            type='primary' if st.session_state[role_filter_key] == 'all' else 'secondary',
+        ):
+            st.session_state[role_filter_key] = 'all'
+            st.rerun()
+    with role_tabs[1]:
+        sf_count = len(role_groups['screening'])
+        if st.button(
+            f"{_FACTOR_ROLE_LABELS['screening']} ({sf_count})",
+            key=f'{key}_role_sf',
+            disabled=disabled,
+            use_container_width=True,
+            type='primary' if st.session_state[role_filter_key] == 'screening' else 'secondary',
+        ):
+            st.session_state[role_filter_key] = 'screening'
+            st.rerun()
+    with role_tabs[2]:
+        pf_count = len(role_groups['pre_filter'])
+        if st.button(
+            f"{_FACTOR_ROLE_LABELS['pre_filter']} ({pf_count})",
+            key=f'{key}_role_pf',
+            disabled=disabled,
+            use_container_width=True,
+            type='primary' if st.session_state[role_filter_key] == 'pre_filter' else 'secondary',
+        ):
+            st.session_state[role_filter_key] = 'pre_filter'
+            st.rerun()
+    with role_tabs[3]:
+        postf_count = len(role_groups['post_filter'])
+        if st.button(
+            f"{_FACTOR_ROLE_LABELS['post_filter']} ({postf_count})",
+            key=f'{key}_role_postf',
+            disabled=disabled,
+            use_container_width=True,
+            type='primary' if st.session_state[role_filter_key] == 'post_filter' else 'secondary',
+        ):
+            st.session_state[role_filter_key] = 'post_filter'
+            st.rerun()
+
+    # 当前角色筛选范围内的因子
+    current_role = st.session_state[role_filter_key]
+    if current_role == 'all':
+        scoped_factors = list(all_factors)
+    else:
+        scoped_factors = role_groups.get(current_role, [])
+
+    # ---- 第二行：搜索 + 全选/清空/反选 ----
+    col_search, col_btns = st.columns([2, 5])
+    with col_search:
+        search_text = st.text_input(
+            "搜索因子",
+            value='',
+            placeholder=f"在{('当前角色' if current_role != 'all' else '全部')}范围内搜索",
+            key=f'{key}_search',
+            disabled=disabled,
+            label_visibility='collapsed',
+        )
+    with col_btns:
+        b1, b2, b3, b4, b5 = st.columns(5)
+        with b1:
+            if st.button("全选", key=f'{key}_btn_all', disabled=disabled, use_container_width=True):
+                st.session_state[key] = list(all_factors)
+                st.rerun()
+        with b2:
+            if st.button("清空", key=f'{key}_btn_clear', disabled=disabled, use_container_width=True):
+                st.session_state[key] = []
+                st.rerun()
+        with b3:
+            if st.button("反选", key=f'{key}_btn_invert', disabled=disabled, use_container_width=True):
+                current_set = set(current_selection)
+                st.session_state[key] = [f for f in all_factors if f not in current_set]
+                st.rerun()
+        with b4:
+            search_match = bool(search_text) and bool(scoped_factors)
+            scope_label = '角色范围' if current_role != 'all' else '全部'
+            if st.button(
+                "选匹配",
+                key=f'{key}_btn_search_sel',
+                disabled=disabled or not search_match,
+                use_container_width=True,
+                help=f"用{scope_label}内的搜索结果替换当前选择",
+            ):
+                st.session_state[key] = [
+                    f for f in scoped_factors if search_text.lower() in f.lower()
+                ]
+                st.rerun()
+        with b5:
+            if st.button(
+                "加匹配",
+                key=f'{key}_btn_search_add',
+                disabled=disabled or not search_match,
+                use_container_width=True,
+                help=f"将{scope_label}内的搜索匹配项追加到当前选择",
+            ):
+                current_set = set(current_selection)
+                for f in scoped_factors:
+                    if search_text.lower() in f.lower():
+                        current_set.add(f)
+                st.session_state[key] = [f for f in all_factors if f in current_set]
+                st.rerun()
+
+    # ---- 第三行：按角色分组快捷按钮（仅角色筛选为"全部"时显示） ----
+    if current_role == 'all':
+        role_cols = st.columns(3)
+        for i, (role, label) in enumerate(_FACTOR_ROLE_LABELS.items()):
+            role_factors = role_groups.get(role, [])
+            with role_cols[i]:
+                if st.button(
+                    f"+ {label} ({len(role_factors)})",
+                    key=f'{key}_btn_role_{i}',
+                    disabled=disabled or len(role_factors) == 0,
+                    use_container_width=True,
+                    help=f"将 {len(role_factors)} 个{label}追加到选择",
+                ):
+                    current_set = set(current_selection)
+                    current_set.update(role_factors)
+                    st.session_state[key] = [f for f in all_factors if f in current_set]
+                    st.rerun()
+
+    # ---- 第四行：按前缀分组快捷按钮 ----
+    groups = _group_factors_by_prefix(scoped_factors)
+    if len(groups) > 1:
+        n_groups = len(groups)
+        group_cols = st.columns(min(n_groups, 6))
+        for i, (group_name, group_factors) in enumerate(groups.items()):
+            with group_cols[i % min(n_groups, 6)]:
+                if st.button(
+                    f"+ {group_name} ({len(group_factors)})",
+                    key=f'{key}_btn_grp_{i}',
+                    disabled=disabled,
+                    use_container_width=True,
+                    help=f"将 {group_name} 组的 {len(group_factors)} 个因子追加到选择",
+                ):
+                    current_set = set(current_selection)
+                    current_set.update(group_factors)
+                    st.session_state[key] = [f for f in all_factors if f in current_set]
+                    st.rerun()
+
+    # ---- multiselect 本体 ----
+    selected = st.multiselect(
+        label,
+        options=all_factors,
+        default=current_selection,
+        key=key,
+        disabled=disabled,
+        help=help,
+    )
+    return selected
+
+
 def find_output_files(directory: str, ext: str | None = None, limit: int = 20) -> list[Path]:
     """按修改时间倒序返回目录下的输出文件。
 

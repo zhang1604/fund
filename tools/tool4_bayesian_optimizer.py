@@ -171,6 +171,49 @@ def _close_study_storage(study):
     gc.collect()
 
 
+def _safe_remove_db(db_path, max_retries=3, delay=0.5):
+    """安全删除 SQLite DB 文件，处理 Windows 文件锁。
+
+    Windows 上 SQLite 文件锁可能在 _close_study_storage 后仍残留（GC 延迟、
+    SQLAlchemy 连接池未完全释放）。此函数在删除失败时重试，每次重试前
+    强制 gc.collect() 并等待。
+
+    Parameters:
+        db_path: DB 文件路径
+        max_retries: 最大重试次数
+        delay: 重试间隔（秒）
+
+    Raises:
+        PermissionError: 所有重试均失败后抛出原始异常
+    """
+    import gc
+    import time as _time
+
+    if not os.path.exists(db_path):
+        return
+
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            os.remove(db_path)
+            return
+        except PermissionError as e:
+            last_err = e
+            logger.debug(
+                f"删除 {db_path} 失败（尝试 {attempt + 1}/{max_retries}）: {e}"
+            )
+            # 强制 GC 释放残留 SQLite 连接，然后等待文件锁释放
+            gc.collect()
+            _time.sleep(delay)
+
+    # 所有重试均失败
+    logger.error(
+        f"删除 {db_path} 失败，已重试 {max_retries} 次。"
+        f"可能仍有进程持有文件锁。"
+    )
+    raise last_err
+
+
 def _scan_resume_candidates(output_dir, study_name='fund_rotation_bayesian'):
     """
     扫描指定 output_dir 下所有可用的 Optuna study 断点续传候选。
@@ -1875,9 +1918,12 @@ class BayesianOptimizer:
             if _wait_while_paused(trial.study):
                 raise optuna.TrialPruned()
 
+        logger.info(f"Trial #{trial.number} 开始采样参数...")
         params = self._suggest_params(trial)
 
         # 静默运行回测（所有 stdout 输出重定向丢弃）
+        logger.info(f"Trial #{trial.number} 回测中（持仓={params.get('holding_period', '-')}, "
+                     f"数量={params.get('max_holding_count', '-')}, 偏移={params.get('offset', '-')}）...")
         with contextlib.redirect_stdout(io.StringIO()):
             result = self._run_single_backtest(params)
 
@@ -1988,7 +2034,7 @@ class BayesianOptimizer:
                 # 删除默认 db_path（如果存在），确保从头开始
                 if os.path.exists(db_path):
                     logger.info(f"删除默认 study DB: {db_path}")
-                    os.remove(db_path)
+                    _safe_remove_db(db_path)
             elif decision and isinstance(decision, dict):
                 # 用户选择某个候选；用其 db_path 替换当前 db_path/storage
                 # 注意：optuna.load_study 通过 storage URL 定位 study，
@@ -2004,7 +2050,7 @@ class BayesianOptimizer:
         if os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1':
             if os.path.exists(db_path):
                 logger.info(f"强制重启模式：删除旧 DB: {db_path}")
-                os.remove(db_path)
+                _safe_remove_db(db_path)
 
         study = None
         resume_decision = None
@@ -2040,7 +2086,7 @@ class BayesianOptimizer:
                         logger.warning("继续续传可能会报错，建议选择重新开始")
                     elif choice == 'restart':
                         _close_study_storage(study)
-                        os.remove(db_path)
+                        _safe_remove_db(db_path)
                         logger.info(f"已删除旧库: {db_path}")
                         raise _RestartStudy()
                     else:
@@ -2068,7 +2114,7 @@ class BayesianOptimizer:
                     resume_decision = 'resume'
                 elif choice == 'restart':
                     _close_study_storage(study)
-                    os.remove(db_path)
+                    _safe_remove_db(db_path)
                     logger.info(f"已删除旧库: {db_path}")
                     raise _RestartStudy()
                 else:
@@ -2090,7 +2136,7 @@ class BayesianOptimizer:
                     resume_decision = 'resume'
                 elif choice == 'restart':
                     _close_study_storage(study)
-                    os.remove(db_path)
+                    _safe_remove_db(db_path)
                     logger.info(f"已删除旧库，从头开始: {db_path}")
                     raise _RestartStudy()
                 else:
@@ -2173,8 +2219,11 @@ class BayesianOptimizer:
                 optimize_fund_data_index(self.fund_data)
 
         # catch=(Exception,): 单个 trial 失败时记录为 failed 而非终止整个优化
+        # show_progress_bar: UI/非 TTY 模式下关闭 tqdm 进度条，避免 I/O 阻塞
+        is_ui_or_non_tty = os.environ.get('TOOL_UI_MODE', '') == '1' or not sys.stdin.isatty()
+        logger.info(f"开始贝叶斯优化迭代（n_trials={n_trials}, n_jobs={N_JOBS}）...")
         study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS,
-                       show_progress_bar=True, catch=(Exception,))
+                       show_progress_bar=not is_ui_or_non_tty, catch=(Exception,))
 
         self.study = study
 

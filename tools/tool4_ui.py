@@ -284,9 +284,9 @@ def main():
                 "三角色（筛选/前置过滤/后置过滤）从同一因子集合中选取，"
                 "同一 (因子名, 参数) 只计算一次。config.py 中已有的因子会被对应角色覆盖。"
             )
-            unified_factors = st.multiselect(
+            unified_factors = ui_common.render_factor_selector(
                 "因子池（统一参数范围）",
-                options=all_factors,
+                all_factors,
                 default=[n for n in ['MaxDrawdown', 'NATR_Pct'] if n in all_factors],
                 key='tool4_unified_factors',
             )
@@ -426,9 +426,9 @@ def main():
                 f"为所有选中因子应用统一的参数范围 (start, stop, step)。"
                 f"config.py 中已有筛选因子: {', '.join(sorted(config_sf)) if config_sf else '（无）'}"
             )
-            sf_factors = st.multiselect(
+            sf_factors = ui_common.render_factor_selector(
                 "因子名称",
-                options=all_factors,
+                all_factors,
                 default=[n for n in ['Alpha_001', 'Alpha_002', 'Alpha_003', 'Alpha_004'] if n in all_factors],
                 key='tool4_sf_factors',
             )
@@ -495,9 +495,9 @@ def main():
                 f"为所有选中因子应用统一的参数范围和过滤规则。"
                 f"config.py 中已有前置过滤因子: {', '.join(sorted(config_pf)) if config_pf else '（无）'}"
             )
-            pf_factors = st.multiselect(
+            pf_factors = ui_common.render_factor_selector(
                 "因子名称",
-                options=all_factors,
+                all_factors,
                 default=[n for n in ['MaxDrawdown'] if n in all_factors],
                 key='tool4_pf_factors',
             )
@@ -540,9 +540,9 @@ def main():
                 f"为所有选中因子应用统一的参数范围和过滤规则。"
                 f"config.py 中已有后置过滤因子: {', '.join(sorted(config_postf)) if config_postf else '（无）'}"
             )
-            postf_factors = st.multiselect(
+            postf_factors = ui_common.render_factor_selector(
                 "因子名称",
-                options=all_factors,
+                all_factors,
                 default=[],
                 key='tool4_postf_factors',
             )
