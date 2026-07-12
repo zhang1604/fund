@@ -794,7 +794,8 @@ def main():
            FILTER_FACTOR_NAMES, FILTER_PARAM_VALUES, FILTER_RULES, \
            FILTER_KEEP_CONDITIONS, FILTER_FACTOR_TYPES, \
            SCREENING_FACTOR_NAMES, SCREENING_PARAM_VALUES, SCREENING_ASCENDING, \
-           PROGRESS_FILE, STOP_FILE
+           PROGRESS_FILE, STOP_FILE, \
+           ENABLE_CHECKPOINT, CHECKPOINT_DIR, ENABLE_CHART
     
     if os.environ.get('TOOL2_OUTPUT_DIR'):
         OUTPUT_DIR = os.environ['TOOL2_OUTPUT_DIR']
@@ -846,6 +847,8 @@ def main():
 
     if os.environ.get('TOOL2_CHECKPOINT_DIR'):
         CHECKPOINT_DIR = os.environ['TOOL2_CHECKPOINT_DIR']
+    else:
+        CHECKPOINT_DIR = ''
 
     if os.environ.get('TOOL2_ENABLE_CHART') is not None:
         ENABLE_CHART = (os.environ['TOOL2_ENABLE_CHART'] == '1')
@@ -938,13 +941,23 @@ def main():
         checkpoint = CheckpointManager(ckpt_path, task_signature=sig)
 
         # 保存运行参数配置（供 UI 复用）
+        # 从参数列表推算 start/stop/step（列表可能是 list(range(...))，无 .start/.stop 属性）
+        _filter_params = eff_filter_param_values
+        _screening_params = eff_screening_param_values
+        _fp_start = _filter_params[0] if _filter_params else 0
+        _fp_stop = _filter_params[-1] if _filter_params else 0
+        _fp_step = (_filter_params[1] - _filter_params[0]) if len(_filter_params) >= 2 else 1
+        _sp_start = _screening_params[0] if _screening_params else 0
+        _sp_stop = _screening_params[-1] if _screening_params else 0
+        _sp_step = (_screening_params[1] - _screening_params[0]) if len(_screening_params) >= 2 else 1
+
         run_config = {
             "mode": "filter" if ENABLE_FILTER_OPTIMIZATION else "screening",
             "combine_mode": FACTOR_COMBINE_MODE,
             "factor_names": eff_filter_factor_names if ENABLE_FILTER_OPTIMIZATION else eff_screening_factor_names,
-            "param_start": int(eff_filter_param_values.start) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.start),
-            "param_stop": int(eff_filter_param_values.stop) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.stop),
-            "param_step": int(eff_filter_param_values.step) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.step),
+            "param_start": _fp_start if ENABLE_FILTER_OPTIMIZATION else _sp_start,
+            "param_stop": _fp_stop if ENABLE_FILTER_OPTIMIZATION else _sp_stop,
+            "param_step": _fp_step if ENABLE_FILTER_OPTIMIZATION else _sp_step,
             "filter_rules": eff_filter_rules if ENABLE_FILTER_OPTIMIZATION else [],
             "keep_conditions": eff_filter_keep_conditions if ENABLE_FILTER_OPTIMIZATION else [],
             "factor_types": eff_filter_factor_types if ENABLE_FILTER_OPTIMIZATION else [],

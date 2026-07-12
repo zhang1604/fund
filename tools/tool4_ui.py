@@ -205,24 +205,8 @@ def main():
             help="结果保存到 data/tool4结果/{此名称}/",
             key='tool4_output_name',
         )
-    with col_b:
-        n_trials_default = saved_config.get('n_trials', 5) if (reuse_config and saved_config) else 5
-        n_trials = st.number_input(
-            "迭代次数 N_TRIALS",
-            value=n_trials_default, min_value=1, step=1,
-            help="贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长",
-            key='tool4_n_trials',
-        )
-    with col_c:
-        n_jobs_default = saved_config.get('n_jobs', 1) if (reuse_config and saved_config) else 1
-        n_jobs = st.number_input(
-            "并行数 N_JOBS",
-            value=n_jobs_default, min_value=1, step=1,
-            help="并行 trial 数量。>1 可加速，但需注意 HDF 文件并发读取问题",
-            key='tool4_n_jobs',
-        )
 
-    # 检测历史 checkpoint 中的运行参数配置
+    # 检测历史 checkpoint 中的运行参数配置（必须在所有引用 saved_config/reuse_config 的控件之前）
     results_dir = str(PROJECT_ROOT / 'data' / 'tool4结果' / output_name)
     ckpt_path = os.path.join(results_dir, "checkpoint", "tool4_checkpoint.json")
     saved_config = None
@@ -249,6 +233,39 @@ def main():
             value=True,
             help="勾选后将使用上次保存的参数配置，不再询问",
             key='tool4_reuse_config',
+        )
+
+    # 当 reuse_config 状态变化时，清除所有 tool4 widget 的 session_state，
+    # 避免 Streamlit "widget created with default but also set via Session State" 冲突
+    _reuse_state_key = '_tool4_reuse_config_prev'
+    _prev_reuse = st.session_state.get(_reuse_state_key, None)
+    if _prev_reuse is not None and _prev_reuse != reuse_config:
+        # 清除所有 tool4_ 前缀的 session_state key（除了控制类 key）
+        _keep_keys = {'tool4_reuse_config', '_tool4_reuse_config_prev',
+                      'tool4_output_name', 'tool4_stop_event', 'tool4_pause_event'}
+        _to_delete = [k for k in list(st.session_state.keys())
+                      if k.startswith('tool4_') and k not in _keep_keys]
+        for k in _to_delete:
+            del st.session_state[k]
+        st.session_state[_reuse_state_key] = reuse_config
+        st.rerun()
+    st.session_state[_reuse_state_key] = reuse_config
+
+    with col_b:
+        n_trials_default = saved_config.get('n_trials', 5) if (reuse_config and saved_config) else 5
+        n_trials = st.number_input(
+            "迭代次数 N_TRIALS",
+            value=n_trials_default, min_value=1, step=1,
+            help="贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长",
+            key='tool4_n_trials',
+        )
+    with col_c:
+        n_jobs_default = saved_config.get('n_jobs', 1) if (reuse_config and saved_config) else 1
+        n_jobs = st.number_input(
+            "并行数 N_JOBS",
+            value=n_jobs_default, min_value=1, step=1,
+            help="并行 trial 数量。>1 可加速，但需注意 HDF 文件并发读取问题",
+            key='tool4_n_jobs',
         )
 
     all_factors = ui_common.get_all_factor_names()
@@ -373,9 +390,14 @@ def main():
                 "⚠️ 注意：即使某角色未启用搜索（ENABLE=False），config.py 中该角色的因子"
                 "仍会完整保留并参与回测。取并集（overlap）仅在启用搜索时才额外追加统一池因子。"
             )
+            # 三角色模式默认索引：复用历史时取历史值，否则默认 overlap(index=1)
+            _uni_sf_mode_val = saved_config.get('unified_sf_mode', 'overlap') if (reuse_config and saved_config) else 'overlap'
+            _uni_pf_mode_val = saved_config.get('unified_pf_mode', 'overlap') if (reuse_config and saved_config) else 'overlap'
+            _uni_postf_mode_val = saved_config.get('unified_postf_mode', 'overlap') if (reuse_config and saved_config) else 'overlap'
+
             col1, col2, col3 = st.columns(3)
             with col1:
-                uni_sf_mode_idx = 1 if (saved_config.get('unified_sf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
+                uni_sf_mode_idx = 1 if _uni_sf_mode_val == 'overlap' else 0
                 uni_sf_mode = st.radio(
                     "筛选角色模式",
                     options=['replace', 'overlap'],
@@ -384,7 +406,7 @@ def main():
                     key='tool4_uni_sf_mode',
                 )
             with col2:
-                uni_pf_mode_idx = 1 if (saved_config.get('unified_pf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
+                uni_pf_mode_idx = 1 if _uni_pf_mode_val == 'overlap' else 0
                 uni_pf_mode = st.radio(
                     "前置过滤角色模式",
                     options=['replace', 'overlap'],
@@ -393,7 +415,7 @@ def main():
                     key='tool4_uni_pf_mode',
                 )
             with col3:
-                uni_postf_mode_idx = 1 if (saved_config.get('unified_postf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
+                uni_postf_mode_idx = 1 if _uni_postf_mode_val == 'overlap' else 0
                 uni_postf_mode = st.radio(
                     "后置过滤角色模式",
                     options=['replace', 'overlap'],

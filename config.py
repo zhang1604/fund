@@ -35,7 +35,7 @@ pre_filter_factors = [
     # 示例前置过滤因子 - 使用已存在的列进行过滤
     # ('ATR', 10, 'pct:<40', True),  # 保留收盘价排名前50%的数据
     ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
-    ('Alpha_074', 30, 'pct:<50', False)
+    # ('Alpha_074', 30, 'pct:<50', False)
 
 ]
 
@@ -49,8 +49,8 @@ pre_filter_factors = [
 screening_factors = [
 #    ('ER', False, 40, 1),
 # ('Rsi', False, 10, 0.2)
-('ER', False, 40, 1.0),
-('Rsi', False, 10, 0.2)
+# ('ER', False, 40, 1.0),
+# ('Rsi', False, 10, 0.2)
 #    ('Alpha_factors.Alpha_003', False, 50, 0.2),
 #     ('Alpha_factors.Alpha_004', True, 40, 0.6)
 
@@ -68,7 +68,7 @@ screening_factors = [
 #   - False: 删除满足条件的基金（保留不满足条件的）
 post_filter_factors = [
     # 示例后置过滤因子：删除百分位数大于95%的基金（删除表现最差的5%基金）
-    # ('AvgAmount_Filter', (5, 500*10000), 'val:>=1', True),  
+    # ('QuoteVolumeVar', 60, 'pct:<40', False),  # 保留收盘价排名前50%的数据
     # ('MaxDrawdown', 20, 'pct:<20', True),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 50, 'pct:<30', False),  # 保留收盘价排名前50%的数据
     # ('多头止盈', 20, 'pct:<20', False),  # 保留收盘价排名前50%的数据

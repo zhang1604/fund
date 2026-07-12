@@ -243,6 +243,21 @@ def main():
                 key='tool2_reuse_config',
             )
 
+        # 当 reuse_config 状态变化时，清除所有 tool2 widget 的 session_state，
+        # 避免 Streamlit "widget created with default but also set via Session State" 冲突
+        _reuse_state_key = '_tool2_reuse_config_prev'
+        _prev_reuse = st.session_state.get(_reuse_state_key, None)
+        if _prev_reuse is not None and _prev_reuse != reuse_config:
+            _keep_keys = {'tool2_reuse_config', '_tool2_reuse_config_prev',
+                          'tool2_output_name', 'tool2_stop_event', 'tool2_pause_event'}
+            _to_delete = [k for k in list(st.session_state.keys())
+                          if k.startswith('tool2_') and k not in _keep_keys]
+            for k in _to_delete:
+                del st.session_state[k]
+            st.session_state[_reuse_state_key] = reuse_config
+            st.rerun()
+        st.session_state[_reuse_state_key] = reuse_config
+
         # 图表生成开关（默认关闭，减少磁盘 I/O 和运行时间）
         enable_chart = st.checkbox(
             "📊 生成图表",
