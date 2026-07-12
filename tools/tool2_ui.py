@@ -188,11 +188,67 @@ def main():
         )
         combine_mode_val = 'override' if combine_mode == "覆盖config因子" else 'union'
 
+        # 断点续传开关（默认开启，推荐保持）
+        with st.expander("⏯️ 断点续传（推荐开启）", expanded=False):
+            enable_checkpoint = st.checkbox(
+                "启用断点续传",
+                value=True,
+                help="勾选后，已评估的参数组合会自动保存到 checkpoint.json。"
+                     "再次运行时将自动跳过已完成的评估，从中断处继续。"
+                     "修改因子列表/类型/规则后会自动重置 checkpoint。",
+                key='tool2_enable_checkpoint',
+            )
+            ckpt_dir = st.text_input(
+                "Checkpoint 目录（留空 = 默认）",
+                value="",
+                help="留空则保存到 <输出目录>/checkpoint/。指定后会保存到该路径。",
+                key='tool2_ckpt_dir',
+            )
+            if enable_checkpoint:
+                st.caption("💡 关闭后每次运行都会重新评估全部参数（不读取历史结果）")
+
         output_name = st.text_input(
             "输出目录名",
             value="ui_run",
             help="结果保存到 data/tool2结果/{此名称}/",
             key='tool2_output_name',
+        )
+
+        # 检测历史 checkpoint 中的运行参数配置
+        results_dir = str(PROJECT_ROOT / 'data' / 'tool2结果' / output_name)
+        ckpt_path = os.path.join(results_dir, "checkpoint", "tool2_checkpoint.json")
+        saved_config = None
+        if os.path.exists(ckpt_path):
+            try:
+                from tools.checkpoint_manager import CheckpointManager
+                ckpt = CheckpointManager(ckpt_path)
+                if ckpt.has_run_config():
+                    saved_config = ckpt.get_run_config()
+            except Exception:
+                pass
+
+        # 如果存在历史参数，询问是否复用
+        reuse_config = False
+        if saved_config:
+            st.markdown("---")
+            st.info(
+                f"🔄 检测到历史运行参数（{saved_config.get('mode', '未知')}模式），是否复用？"
+            )
+            with st.expander("查看历史参数", expanded=False):
+                st.json(saved_config)
+            reuse_config = st.checkbox(
+                "复用历史参数",
+                value=True,
+                help="勾选后将使用上次保存的参数配置，不再询问",
+                key='tool2_reuse_config',
+            )
+
+        # 图表生成开关（默认关闭，减少磁盘 I/O 和运行时间）
+        enable_chart = st.checkbox(
+            "📊 生成图表",
+            value=False,
+            help="勾选后每个因子生成参数搜索结果柱状图。关闭可加快运行速度。",
+            key='tool2_enable_chart',
         )
 
         all_factors = ui_common.get_all_factor_names()
@@ -206,10 +262,13 @@ def main():
                 f"config.py 中已有前置过滤因子: {', '.join(sorted(config_pf)) if config_pf else '（无）'}；"
                 f"后置过滤因子: {', '.join(sorted(config_postf)) if config_postf else '（无）'}"
             )
+
+            # 复用历史参数时使用 saved_config 的值
+            default_filter_factors = saved_config.get('factor_names', ['MaxDrawdown']) if (reuse_config and saved_config and saved_config.get('mode') == 'filter') else ['MaxDrawdown']
             filter_factors = st.multiselect(
                 "因子名称",
                 options=all_factors,
-                default=['MaxDrawdown'],
+                default=default_filter_factors,
                 key='tool2_filter_factors',
             )
             if filter_factors:
@@ -231,19 +290,23 @@ def main():
 
             col1, col2, col3 = st.columns(3)
             with col1:
-                param_start = st.number_input("参数 start", value=20, step=1, key='tool2_fparam_start')
+                default_param_start = saved_config.get('param_start', 20) if (reuse_config and saved_config) else 20
+                param_start = st.number_input("参数 start", value=default_param_start, step=1, key='tool2_fparam_start')
             with col2:
-                param_stop = st.number_input("参数 stop", value=250, step=1, key='tool2_fparam_stop')
+                default_param_stop = saved_config.get('param_stop', 250) if (reuse_config and saved_config) else 250
+                param_stop = st.number_input("参数 stop", value=default_param_stop, step=1, key='tool2_fparam_stop')
             with col3:
-                param_step = st.number_input("参数 step", value=10, step=1, key='tool2_fparam_step')
+                default_param_step = saved_config.get('param_step', 10) if (reuse_config and saved_config) else 10
+                param_step = st.number_input("参数 step", value=default_param_step, step=1, key='tool2_fparam_step')
 
             st.markdown("##### 过滤规则")
             st.caption("选择预设规则，或在下方输入自定义规则（两者会合并）")
 
+            default_filter_rules = saved_config.get('filter_rules', ['pct:<30']) if (reuse_config and saved_config) else ['pct:<30']
             filter_rules = st.multiselect(
                 "预设规则",
                 options=ui_common.PRESET_FILTER_RULES,
-                default=['pct:<30'],
+                default=default_filter_rules,
                 key='tool2_filter_rules',
             )
 
@@ -256,18 +319,20 @@ def main():
             if custom_rules:
                 st.info(f"自定义规则: {custom_rules}")
 
+            default_keep_conditions = saved_config.get('keep_conditions', [False]) if (reuse_config and saved_config) else [False]
             keep_conditions = st.multiselect(
                 "保留条件",
                 options=[False, True],
-                default=[False],
+                default=default_keep_conditions,
                 format_func=lambda x: "False（淘汰）" if not x else "True（保留）",
                 key='tool2_keep',
             )
 
+            default_factor_types = saved_config.get('factor_types', ['pre_filter']) if (reuse_config and saved_config) else ['pre_filter']
             factor_types = st.multiselect(
                 "因子类型",
                 options=['pre_filter', 'post_filter'],
-                default=['pre_filter'],
+                default=default_factor_types,
                 key='tool2_ftype',
             )
         else:
@@ -276,10 +341,13 @@ def main():
             st.caption(
                 f"config.py 中已有筛选因子: {', '.join(sorted(config_sf)) if config_sf else '（无）'}"
             )
+
+            # 复用历史参数时使用 saved_config 的值
+            default_screening_factors = saved_config.get('factor_names', ['Alpha_001']) if (reuse_config and saved_config and saved_config.get('mode') == 'screening') else ['Alpha_001']
             screening_factors = st.multiselect(
                 "因子名称",
                 options=all_factors,
-                default=['Alpha_001'],
+                default=default_screening_factors,
                 key='tool2_screen_factors',
             )
             if screening_factors:
@@ -297,16 +365,20 @@ def main():
 
             col1, col2, col3 = st.columns(3)
             with col1:
-                sparam_start = st.number_input("参数 start", value=10, step=1, key='tool2_sparam_start')
+                default_sparam_start = saved_config.get('param_start', 10) if (reuse_config and saved_config) else 10
+                sparam_start = st.number_input("参数 start", value=default_sparam_start, step=1, key='tool2_sparam_start')
             with col2:
-                sparam_stop = st.number_input("参数 stop", value=100, step=1, key='tool2_sparam_stop')
+                default_sparam_stop = saved_config.get('param_stop', 100) if (reuse_config and saved_config) else 100
+                sparam_stop = st.number_input("参数 stop", value=default_sparam_stop, step=1, key='tool2_sparam_stop')
             with col3:
-                sparam_step = st.number_input("参数 step", value=5, step=1, key='tool2_sparam_step')
+                default_sparam_step = saved_config.get('param_step', 5) if (reuse_config and saved_config) else 5
+                sparam_step = st.number_input("参数 step", value=default_sparam_step, step=1, key='tool2_sparam_step')
 
+            default_ascending = saved_config.get('ascending', [False, True]) if (reuse_config and saved_config) else [False, True]
             ascending = st.multiselect(
                 "排序方式",
                 options=[False, True],
-                default=[False, True],
+                default=default_ascending,
                 format_func=lambda x: "False（降序）" if not x else "True（升序）",
                 key='tool2_ascending',
             )
@@ -341,6 +413,14 @@ def main():
                 env_vars['TOOL2_SCREENING_PARAM_STOP'] = str(sparam_stop)
                 env_vars['TOOL2_SCREENING_PARAM_STEP'] = str(sparam_step)
                 env_vars['TOOL2_SCREENING_ASCENDING'] = ','.join(str(a) for a in ascending)
+
+            # 断点续传开关（注入到子进程）
+            env_vars['TOOL2_ENABLE_CHECKPOINT'] = '1' if enable_checkpoint else '0'
+            if ckpt_dir:
+                env_vars['TOOL2_CHECKPOINT_DIR'] = ckpt_dir
+
+            # 图表生成开关（注入到子进程）
+            env_vars['TOOL2_ENABLE_CHART'] = '1' if enable_chart else '0'
 
             script_path = str(PROJECT_ROOT / 'tools' / 'tool2_factors_search.py')
             process, log_capture, reader_thread, progress_file, stop_file = \

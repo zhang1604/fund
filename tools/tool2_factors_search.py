@@ -96,12 +96,17 @@ def _compute_factor_incremental(fund_data, factor_name, factor_param):
             continue
         try:
             fund_data[symbol] = signal_func(df, factor_param, factor_col_name)
-            # P1-4: 不再 fillna(0)，保留 NaN 与回测 delete_pre_filter 语义一致
-            # （NaN 在排序时被排除；填 0 会被当作"低值"参与排序，扭曲选股）
+            # 与 calc_factors 的 pre_filter/factor_calculation/post_filtering 保持一致：
+            # 填充 NaN 为 0，确保 tool2 增量计算的因子值与主缓存/回测完全一致，
+            # 从而保证迭代结果可在独立回测中复现。
+            # （若不 fillna，delete_pre_filter/delete_post_filtering 会将 NaN 基金
+            #  排除排名并标记 is_valid=False，而 calc_factors 填 0 后该基金参与排名，
+            #  导致选股不同 → 结果不可复现）
+            fund_data[symbol][factor_col_name] = fund_data[symbol][factor_col_name].fillna(0)
         except Exception as e:
             logger.warning(f"计算因子 {factor_name} 时基金 {symbol} 出错: {e}")
             if factor_col_name not in fund_data[symbol].columns:
-                fund_data[symbol][factor_col_name] = np.nan
+                fund_data[symbol][factor_col_name] = 0
 
     return factor_col_name
 
@@ -139,7 +144,8 @@ class SimpleFactorOptimizer:
     后续每轮迭代只增量计算新因子列 + 内存回测，不再触碰 HDF 文件。
     """
 
-    def __init__(self, config, target_metric='sharpe_ratio', factor_type='screening', ascending=False):
+    def __init__(self, config, target_metric='sharpe_ratio', factor_type='screening',
+                 ascending=False, checkpoint=None):
         """
         初始化优化器
 
@@ -148,11 +154,15 @@ class SimpleFactorOptimizer:
         target_metric (str): 目标指标
         factor_type (str): 因子类型 ('screening', 'pre_filter', 'post_filter')
         ascending (bool): 排序方式（True=升序，False=降序）
+        checkpoint (CheckpointManager, optional): 断点续传管理器。
+            传入则启用：评估前查询是否已有结果，评估后立即落盘。
         """
         self.config = config
         self.target_metric = target_metric
         self.factor_type = factor_type
         self.ascending = ascending
+        # 断点续传：默认 None（即不启用）。UI / main() 启用时注入。
+        self.checkpoint = checkpoint
 
         # 创建输出目录
         self.output_dir = str(Path(__file__).resolve().parent.parent / 'data' / 'tool2结果')
@@ -239,7 +249,28 @@ class SimpleFactorOptimizer:
                 if _should_stop():
                     return None
                 time.sleep(0.3)
-        
+
+        # 断点续传：评估前查询是否已有缓存结果，有则直接跳过评估
+        if self.checkpoint is not None:
+            ckpt_key = (factor_name, factor_param, self.factor_type,
+                        filter_rule, keep_condition)
+            cached = self.checkpoint.get(ckpt_key)
+            if cached is not None:
+                logger.info(
+                    f"  ⏭️  断点续传命中: {factor_name} 参数={factor_param} "
+                    f"(score={cached.get('score', 0):.4f})，跳过评估"
+                )
+                _progress.advance(1, f"{factor_name} 参数={factor_param} (checkpoint)")
+                # 复现 eval_result 结构，让调用方无感使用
+                return {
+                    'factor_name': factor_name,
+                    'factor_param': factor_param,
+                    'keep_condition': keep_condition,
+                    'score': cached.get('score', 0),
+                    'metrics': cached.get('metrics', {}),
+                    '_from_checkpoint': True,  # 标记：未实际回测，用于调试
+                }
+
         logger.info(f"评估因子: {factor_name}, 参数: {factor_param}")
         
         # 尝试进行评估，如果中途被中断也更新一次进度
@@ -331,6 +362,18 @@ class SimpleFactorOptimizer:
                     f"回撤: {eval_result.get('max_drawdown', 0):.2f}% | "
                     f"夏普: {eval_result.get('sharpe_ratio', 0):.4f}"
                 )
+
+                # 断点续传：评估成功后立即落盘，下一次运行可跳过
+                if self.checkpoint is not None:
+                    ckpt_key = (factor_name, factor_param, self.factor_type,
+                                filter_rule, keep_condition)
+                    self.checkpoint.put(
+                        ckpt_key,
+                        score=result['score'],
+                        metrics=eval_result,
+                    )
+                    logger.debug(f"  💾 Checkpoint saved: {ckpt_key}")
+
                 # 每次单参数评估后推进进度
                 _progress.advance(1, f"{factor_name} 参数={factor_param}")
                 return result
@@ -521,7 +564,8 @@ def save_results(results_df, factor_name, output_dir='data/tool2结果'):
 def run_simple_optimization(factor_name, param_values, target_metric='sharpe_ratio',
                             factor_type='screening', filter_rule=None, keep_condition=None,
                             ascending=False, output_dir='data/tool2结果',
-                            fund_data=None, optimizer=None):
+                            fund_data=None, optimizer=None, checkpoint=None,
+                            enable_chart=False):
     """
     运行简化的因子参数优化
 
@@ -536,6 +580,8 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
     output_dir (str): 输出目录
     fund_data (dict): 预加载的基金数据（传入时跳过 load_data，避免重复磁盘 I/O）
     optimizer (SimpleFactorOptimizer): 预创建的优化器（传入时复用，避免重复创建）
+    checkpoint (CheckpointManager, optional): 断点续传管理器
+    enable_chart (bool): 是否生成图表（默认 False，减少磁盘 I/O）
 
     Returns:
     tuple: (results_df, csv_path, image_path)
@@ -547,7 +593,12 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
             target_metric=target_metric,
             factor_type=factor_type,
             ascending=ascending,
+            checkpoint=checkpoint,
         )
+    else:
+        # 复用模式下，确保注入 checkpoint
+        if checkpoint is not None:
+            optimizer.checkpoint = checkpoint
 
     # 加载或复用数据
     need_restore = False
@@ -589,8 +640,12 @@ def run_simple_optimization(factor_name, param_values, target_metric='sharpe_rat
         # 保存结果
         csv_path = save_results(results_df, factor_name, output_dir)
 
-        # 绘制直方图
-        image_path = plot_simple_histogram(results_df, factor_name, target_metric, output_dir)
+        # 绘制直方图（仅当 enable_chart=True 时）
+        image_path = None
+        if enable_chart:
+            image_path = plot_simple_histogram(results_df, factor_name, target_metric, output_dir)
+        else:
+            logger.info("  📊 图表生成已跳过（enable_chart=False）")
 
         return results_df, csv_path, image_path
 
@@ -706,6 +761,13 @@ ENABLE_FILTER_OPTIMIZATION = True
 # 因子组合模式：'override'=覆盖同类同名因子（保留config其他因子），'union'=与config因子取并集
 FACTOR_COMBINE_MODE = 'override'
 
+# 断点续传开关与目录（与 tool2_output_dir 同级）
+ENABLE_CHECKPOINT = True
+CHECKPOINT_DIR = ''  # 空字符串 = 默认 <OUTPUT_DIR>/checkpoint/
+
+# 图表生成开关（默认关闭，减少磁盘 I/O 和运行时间）
+ENABLE_CHART = False
+
 # ---- 区域1：过滤因子配置 ----
 FILTER_FACTOR_NAMES = ['MaxDrawdown', 'Drawdown']
 FILTER_PARAM_VALUES = range(20, 21, 1)
@@ -772,12 +834,21 @@ def main():
     
     if os.environ.get('TOOL2_FACTOR_COMBINE_MODE'):
         FACTOR_COMBINE_MODE = os.environ['TOOL2_FACTOR_COMBINE_MODE']
-    
+
     if os.environ.get('TOOL2_PROGRESS_FILE'):
         PROGRESS_FILE = os.environ['TOOL2_PROGRESS_FILE']
-    
+
     if os.environ.get('TOOL2_STOP_FILE'):
         STOP_FILE = os.environ['TOOL2_STOP_FILE']
+
+    if os.environ.get('TOOL2_ENABLE_CHECKPOINT') is not None:
+        ENABLE_CHECKPOINT = (os.environ['TOOL2_ENABLE_CHECKPOINT'] == '1')
+
+    if os.environ.get('TOOL2_CHECKPOINT_DIR'):
+        CHECKPOINT_DIR = os.environ['TOOL2_CHECKPOINT_DIR']
+
+    if os.environ.get('TOOL2_ENABLE_CHART') is not None:
+        ENABLE_CHART = (os.environ['TOOL2_ENABLE_CHART'] == '1')
     
     # 修复：因子名称格式转换 - 将 Alpha_XXX 转换为 Alpha_factors.Alpha_XXX
     def _normalize_factor_name(name):
@@ -830,10 +901,70 @@ def main():
     else:
         total_iterations = len(eff_screening_factor_names) * len(eff_screening_ascending) * \
                           len(list(eff_screening_param_values))
-    
+
     logger.info(f"预计总迭代次数: {total_iterations}")
     _progress.set_total(total_iterations)
     _progress.advance(0, "初始化")
+
+    # 断点续传：构建 CheckpointManager（若启用）
+    checkpoint = None
+    if ENABLE_CHECKPOINT:
+        from tools.checkpoint_manager import CheckpointManager
+
+        ckpt_dir = CHECKPOINT_DIR if CHECKPOINT_DIR else os.path.join(OUTPUT_DIR, "checkpoint")
+        os.makedirs(ckpt_dir, exist_ok=True)
+        ckpt_path = os.path.join(ckpt_dir, "tool2_checkpoint.json")
+
+        # 任务签名：因子列表/类型/规则变更后忽略旧 checkpoint
+        if ENABLE_FILTER_OPTIMIZATION:
+            sig = CheckpointManager.build_task_signature(
+                factor_names=eff_filter_factor_names,
+                factor_types=eff_filter_factor_types,
+                filter_rules=eff_filter_rules,
+                keep_conditions=eff_filter_keep_conditions,
+                target_metric='sharpe_ratio',
+                combine_mode=FACTOR_COMBINE_MODE,
+            )
+        else:
+            sig = CheckpointManager.build_task_signature(
+                factor_names=eff_screening_factor_names,
+                factor_types=['screening'],
+                filter_rules=['N/A'],
+                keep_conditions=['N/A'],
+                target_metric='sharpe_ratio',
+                combine_mode=FACTOR_COMBINE_MODE,
+            )
+
+        checkpoint = CheckpointManager(ckpt_path, task_signature=sig)
+
+        # 保存运行参数配置（供 UI 复用）
+        run_config = {
+            "mode": "filter" if ENABLE_FILTER_OPTIMIZATION else "screening",
+            "combine_mode": FACTOR_COMBINE_MODE,
+            "factor_names": eff_filter_factor_names if ENABLE_FILTER_OPTIMIZATION else eff_screening_factor_names,
+            "param_start": int(eff_filter_param_values.start) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.start),
+            "param_stop": int(eff_filter_param_values.stop) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.stop),
+            "param_step": int(eff_filter_param_values.step) if ENABLE_FILTER_OPTIMIZATION else int(eff_screening_param_values.step),
+            "filter_rules": eff_filter_rules if ENABLE_FILTER_OPTIMIZATION else [],
+            "keep_conditions": eff_filter_keep_conditions if ENABLE_FILTER_OPTIMIZATION else [],
+            "factor_types": eff_filter_factor_types if ENABLE_FILTER_OPTIMIZATION else [],
+            "ascending": eff_screening_ascending if not ENABLE_FILTER_OPTIMIZATION else [],
+            "enable_chart": ENABLE_CHART,
+        }
+        checkpoint.set_run_config(run_config)
+        logger.info(f"💾 运行参数配置已保存到 checkpoint")
+
+        # 计算 checkpoint 已覆盖的迭代数（用于日志 + 进度调整）
+        finished_keys = set(checkpoint.keys())
+        logger.info("=" * 60)
+        logger.info(f"⏯️  断点续传已启用: {ckpt_path}")
+        logger.info(f"  已完成参数组合: {len(finished_keys)}/{total_iterations}")
+        if len(finished_keys) > 0:
+            skipped = sum(1 for k in finished_keys
+                         if (ENABLE_FILTER_OPTIMIZATION and k[0] in eff_filter_factor_names) or
+                            (not ENABLE_FILTER_OPTIMIZATION and k[0] in eff_screening_factor_names))
+            logger.info(f"  预计本次跳过: {skipped} 个评估（直接复用历史结果）")
+        logger.info("=" * 60)
 
     all_results = []
 
@@ -870,6 +1001,8 @@ def main():
                                 output_dir=OUTPUT_DIR,
                                 fund_data=fund_data,
                                 optimizer=optimizer,
+                                checkpoint=checkpoint,  # 断点续传
+                                enable_chart=ENABLE_CHART,  # 图表开关
                             )
 
                             logger.info(f"过滤因子 {factor_name} (type={factor_type}, keep={keep_condition}) 完成 → {csv_path}")
@@ -913,6 +1046,8 @@ def main():
                         output_dir=OUTPUT_DIR,
                         fund_data=fund_data,
                         optimizer=optimizer,
+                        checkpoint=checkpoint,  # 断点续传
+                        enable_chart=ENABLE_CHART,  # 图表开关
                     )
 
                     logger.info(f"筛选因子 {factor_name} (ascending={ascending}) 完成 → {csv_path}")

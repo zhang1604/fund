@@ -206,18 +206,49 @@ def main():
             key='tool4_output_name',
         )
     with col_b:
+        n_trials_default = saved_config.get('n_trials', 5) if (reuse_config and saved_config) else 5
         n_trials = st.number_input(
             "迭代次数 N_TRIALS",
-            value=5, min_value=1, step=1,
+            value=n_trials_default, min_value=1, step=1,
             help="贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长",
             key='tool4_n_trials',
         )
     with col_c:
+        n_jobs_default = saved_config.get('n_jobs', 1) if (reuse_config and saved_config) else 1
         n_jobs = st.number_input(
             "并行数 N_JOBS",
-            value=1, min_value=1, step=1,
+            value=n_jobs_default, min_value=1, step=1,
             help="并行 trial 数量。>1 可加速，但需注意 HDF 文件并发读取问题",
             key='tool4_n_jobs',
+        )
+
+    # 检测历史 checkpoint 中的运行参数配置
+    results_dir = str(PROJECT_ROOT / 'data' / 'tool4结果' / output_name)
+    ckpt_path = os.path.join(results_dir, "checkpoint", "tool4_checkpoint.json")
+    saved_config = None
+    if os.path.exists(ckpt_path):
+        try:
+            from tools.checkpoint_manager import CheckpointManager
+            ckpt = CheckpointManager(ckpt_path)
+            if ckpt.has_run_config():
+                saved_config = ckpt.get_run_config()
+        except Exception:
+            pass
+
+    # 如果存在历史参数，询问是否复用
+    reuse_config = False
+    if saved_config:
+        st.markdown("---")
+        st.info(
+            f"🔄 检测到历史运行参数（{saved_config.get('mode', '未知')}模式），是否复用？"
+        )
+        with st.expander("查看历史参数", expanded=False):
+            st.json(saved_config)
+        reuse_config = st.checkbox(
+            "复用历史参数",
+            value=True,
+            help="勾选后将使用上次保存的参数配置，不再询问",
+            key='tool4_reuse_config',
         )
 
     all_factors = ui_common.get_all_factor_names()
@@ -226,35 +257,41 @@ def main():
     with st.expander("基础参数搜索空间 (SEARCH_SPACE)", expanded=True):
         st.caption("勾选启用的参数参与联合优化，未勾选的使用 config.py 默认值")
 
-        col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
-        with col1:
-            hp_enable = st.checkbox("holding_period", value=True, key='tool4_hp_enable')
-        with col2:
-            hp_low = st.number_input("low", value=10, step=1, key='tool4_hp_low', disabled=not hp_enable)
-        with col3:
-            hp_high = st.number_input("high", value=31, step=1, key='tool4_hp_high', disabled=not hp_enable)
-        with col4:
-            hp_step = st.number_input("step", value=1, min_value=1, step=1, key='tool4_hp_step', disabled=not hp_enable)
+        # 从 saved_config 提取基础参数（如果存在）
+        search_space = saved_config.get('search_space', {}) if (reuse_config and saved_config) else {}
 
         col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
         with col1:
-            mhc_enable = st.checkbox("max_holding_count", value=True, key='tool4_mhc_enable')
+            hp_space = search_space.get('holding_period', {})
+            hp_enable = st.checkbox("holding_period", value=hp_space.get('enable', True), key='tool4_hp_enable')
         with col2:
-            mhc_low = st.number_input("low", value=2, step=1, key='tool4_mhc_low', disabled=not mhc_enable)
+            hp_low = st.number_input("low", value=hp_space.get('low', 10), step=1, key='tool4_hp_low', disabled=not hp_enable)
         with col3:
-            mhc_high = st.number_input("high", value=5, step=1, key='tool4_mhc_high', disabled=not mhc_enable)
+            hp_high = st.number_input("high", value=hp_space.get('high', 31), step=1, key='tool4_hp_high', disabled=not hp_enable)
         with col4:
-            mhc_step = st.number_input("step", value=1, min_value=1, step=1, key='tool4_mhc_step', disabled=not mhc_enable)
+            hp_step = st.number_input("step", value=hp_space.get('step', 1), min_value=1, step=1, key='tool4_hp_step', disabled=not hp_enable)
 
         col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
         with col1:
-            off_enable = st.checkbox("offset", value=True, key='tool4_off_enable')
+            mhc_space = search_space.get('max_holding_count', {})
+            mhc_enable = st.checkbox("max_holding_count", value=mhc_space.get('enable', True), key='tool4_mhc_enable')
         with col2:
-            off_low = st.number_input("low", value=0, step=1, key='tool4_off_low', disabled=not off_enable)
+            mhc_low = st.number_input("low", value=mhc_space.get('low', 2), step=1, key='tool4_mhc_low', disabled=not mhc_enable)
         with col3:
-            off_high = st.number_input("high", value=30, step=1, key='tool4_off_high', disabled=not off_enable)
+            mhc_high = st.number_input("high", value=mhc_space.get('high', 5), step=1, key='tool4_mhc_high', disabled=not mhc_enable)
         with col4:
-            off_step = st.number_input("step", value=1, min_value=1, step=1, key='tool4_off_step', disabled=not off_enable)
+            mhc_step = st.number_input("step", value=mhc_space.get('step', 1), min_value=1, step=1, key='tool4_mhc_step', disabled=not mhc_enable)
+
+        col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
+        with col1:
+            off_space = search_space.get('offset', {})
+            off_enable = st.checkbox("offset", value=off_space.get('enable', True), key='tool4_off_enable')
+        with col2:
+            off_low = st.number_input("low", value=off_space.get('low', 0), step=1, key='tool4_off_low', disabled=not off_enable)
+        with col3:
+            off_high = st.number_input("high", value=off_space.get('high', 30), step=1, key='tool4_off_high', disabled=not off_enable)
+        with col4:
+            off_step = st.number_input("step", value=off_space.get('step', 1), min_value=1, step=1, key='tool4_off_step', disabled=not off_enable)
 
         col1, col2 = st.columns([1, 3])
         with col1:
@@ -284,162 +321,204 @@ def main():
                 "三角色（筛选/前置过滤/后置过滤）从同一因子集合中选取，"
                 "同一 (因子名, 参数) 只计算一次。config.py 中已有的因子会被对应角色覆盖。"
             )
+            # 从 saved_config 提取统一模式参数（如果存在）
+            uni_space = saved_config.get('unified_factor_space', {}) if (reuse_config and saved_config) else {}
+            uni_sf_enabled_default = saved_config.get('unified_sf_enabled', []) if (reuse_config and saved_config) else []
+            uni_pf_enabled_default = saved_config.get('unified_pf_enabled', []) if (reuse_config and saved_config) else []
+            uni_postf_enabled_default = saved_config.get('unified_postf_enabled', []) if (reuse_config and saved_config) else []
+
+            # 统一因子空间默认值
+            default_unified_factors = list(uni_space.keys()) if uni_space else [n for n in ['MaxDrawdown', 'NATR_Pct'] if n in all_factors]
             unified_factors = ui_common.render_factor_selector(
                 "因子池（统一参数范围）",
                 all_factors,
-                default=[n for n in ['MaxDrawdown', 'NATR_Pct'] if n in all_factors],
+                default=default_unified_factors,
                 key='tool4_unified_factors',
             )
+
+            # 参数范围默认值
+            first_factor = list(uni_space.keys())[0] if uni_space else None
+            default_range = uni_space.get(first_factor, (10, 40, 5)) if first_factor else (10, 40, 5)
             col1, col2, col3 = st.columns(3)
             with col1:
-                uni_start = st.number_input("param start", value=10, step=1, key='tool4_uni_start')
+                uni_start = st.number_input("param start", value=default_range[0], step=1, key='tool4_uni_start')
             with col2:
-                uni_stop = st.number_input("param stop", value=40, step=1, key='tool4_uni_stop')
+                uni_stop = st.number_input("param stop", value=default_range[1], step=1, key='tool4_uni_stop')
             with col3:
-                uni_step = st.number_input("param step", value=5, min_value=1, step=1, key='tool4_uni_step')
+                uni_step = st.number_input("param step", value=default_range[2], min_value=1, step=1, key='tool4_uni_step')
 
             st.markdown("**三角色空间开关**（不启用的角色采用 config 配置，不参与搜索）")
             col1, col2, col3 = st.columns(3)
             with col1:
                 uni_sf_enable = st.checkbox(
-                    "筛选角色启用搜索", value=True,
+                    "筛选角色启用搜索", value=saved_config.get('unified_sf_enable', True) if (reuse_config and saved_config) else True,
                     help="关闭后筛选角色完全采用 config.py 的 screening_factors 配置",
                     key='tool4_uni_sf_enable',
                 )
             with col2:
                 uni_pf_enable = st.checkbox(
-                    "前置过滤角色启用搜索", value=False,
+                    "前置过滤角色启用搜索", value=saved_config.get('unified_pf_enable', False) if (reuse_config and saved_config) else False,
                     help="关闭后前置过滤角色完全采用 config.py 的 pre_filter_factors 配置",
                     key='tool4_uni_pf_enable',
                 )
             with col3:
                 uni_postf_enable = st.checkbox(
-                    "后置过滤角色启用搜索", value=False,
+                    "后置过滤角色启用搜索", value=saved_config.get('unified_postf_enable', False) if (reuse_config and saved_config) else False,
                     help="关闭后后置过滤角色完全采用 config.py 的 post_filter_factors 配置",
                     key='tool4_uni_postf_enable',
                 )
 
-            st.markdown("**三角色覆盖/合并模式**（仅在对应角色启用搜索时生效）")
+            st.markdown(
+                "**三角色覆盖/合并模式**（默认取并集）\n\n"
+                "⚠️ 注意：即使某角色未启用搜索（ENABLE=False），config.py 中该角色的因子"
+                "仍会完整保留并参与回测。取并集（overlap）仅在启用搜索时才额外追加统一池因子。"
+            )
             col1, col2, col3 = st.columns(3)
             with col1:
+                uni_sf_mode_idx = 1 if (saved_config.get('unified_sf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
                 uni_sf_mode = st.radio(
                     "筛选角色模式",
                     options=['replace', 'overlap'],
-                    index=0,
-                    help="replace=覆盖 config 同名因子；overlap=与 config 合并搜索",
+                    index=uni_sf_mode_idx,
+                    help="replace=覆盖 config 同名因子；overlap=与 config 取并集（保留 config 全部因子 + 追加统一池因子）",
                     key='tool4_uni_sf_mode',
                 )
             with col2:
+                uni_pf_mode_idx = 1 if (saved_config.get('unified_pf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
                 uni_pf_mode = st.radio(
                     "前置过滤角色模式",
                     options=['replace', 'overlap'],
-                    index=0,
+                    index=uni_pf_mode_idx,
+                    help="replace=覆盖 config 同名因子；overlap=与 config 取并集",
                     key='tool4_uni_pf_mode',
                 )
             with col3:
+                uni_postf_mode_idx = 1 if (saved_config.get('unified_postf_mode', 'overlap') == 'overlap') else 0 if (reuse_config and saved_config) else 1
                 uni_postf_mode = st.radio(
                     "后置过滤角色模式",
                     options=['replace', 'overlap'],
-                    index=0,
+                    index=uni_postf_mode_idx,
+                    help="replace=覆盖 config 同名因子；overlap=与 config 取并集",
                     key='tool4_uni_postf_mode',
                 )
 
             st.markdown("**三角色启用因子列表**（同一因子可同时出现在多个角色中）")
             col1, col2, col3 = st.columns(3)
             with col1:
+                # 复用历史参数时使用 saved_config 的值，否则用默认逻辑
+                sf_default = uni_sf_enabled_default if (reuse_config and saved_config) else (unified_factors[:2] if len(unified_factors) >= 2 else unified_factors)
                 uni_sf_enabled = st.multiselect(
                     "筛选角色启用", options=unified_factors,
-                    default=unified_factors[:2] if len(unified_factors) >= 2 else unified_factors,
+                    default=sf_default,
                     disabled=not uni_sf_enable,
                     key='tool4_uni_sf',
                 )
             with col2:
+                pf_default = uni_pf_enabled_default if (reuse_config and saved_config) else []
                 uni_pf_enabled = st.multiselect(
-                    "前置过滤角色启用", options=unified_factors, default=[],
+                    "前置过滤角色启用", options=unified_factors, default=pf_default,
                     disabled=not uni_pf_enable,
                     key='tool4_uni_pf',
                 )
             with col3:
+                postf_default = uni_postf_enabled_default if (reuse_config and saved_config) else []
                 uni_postf_enabled = st.multiselect(
-                    "后置过滤角色启用", options=unified_factors, default=[],
+                    "后置过滤角色启用", options=unified_factors, default=postf_default,
                     disabled=not uni_postf_enable,
                     key='tool4_uni_postf',
                 )
 
+            # 从 saved_config 提取筛选角色参数（如果存在）
+            sf_asc_choices = saved_config.get('unified_sf_ascending_choices', [False, True]) if (reuse_config and saved_config) else [False, True]
+            sf_weight_range = saved_config.get('unified_sf_weight_range', (0.1, 1.0, 0.1)) if (reuse_config and saved_config) else (0.1, 1.0, 0.1)
+
             st.markdown("**筛选角色参数**（排序方向、权重范围）")
             col1, col2, col3, col4 = st.columns(4)
             with col1:
-                uni_sf_asc_false = st.checkbox("降序 (False)", value=True, key='tool4_uni_sf_asc_false')
+                uni_sf_asc_false = st.checkbox("降序 (False)", value=(False in sf_asc_choices), key='tool4_uni_sf_asc_false')
             with col2:
-                uni_sf_asc_true = st.checkbox("升序 (True)", value=True, key='tool4_uni_sf_asc_true')
+                uni_sf_asc_true = st.checkbox("升序 (True)", value=(True in sf_asc_choices), key='tool4_uni_sf_asc_true')
             with col3:
                 uni_sf_weight_min = st.number_input(
-                    "权重最小", value=0.1, min_value=0.0, max_value=1.0, step=0.1,
+                    "权重最小", value=sf_weight_range[0], min_value=0.0, max_value=1.0, step=0.1,
                     key='tool4_uni_sf_wmin',
                 )
             with col4:
                 uni_sf_weight_max = st.number_input(
-                    "权重最大", value=1.0, min_value=0.0, max_value=1.0, step=0.1,
+                    "权重最大", value=sf_weight_range[1], min_value=0.0, max_value=1.0, step=0.1,
                     key='tool4_uni_sf_wmax',
                 )
+
+            # 从 saved_config 提取前置过滤规则（如果存在）
+            pf_rule_list = saved_config.get('unified_pf_rule_choices', ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80']) if (reuse_config and saved_config) else ['pct:<30', 'pct:<50', 'pct:<70', 'pct:<80']
+            pf_keep_choices = saved_config.get('unified_pf_keep_choices', [True, False]) if (reuse_config and saved_config) else [True, False]
 
             st.markdown("**前置过滤角色规则**（独立配置）")
             uni_pf_rules = st.text_input(
                 "前置过滤规则（逗号分隔）",
-                value="pct:<30, pct:<50, pct:<70, pct:<80",
+                value=", ".join(pf_rule_list),
                 key='tool4_uni_pf_rules',
             )
             col1, col2 = st.columns(2)
             with col1:
-                uni_pf_keep_true = st.checkbox("保留满足 (True)", value=True, key='tool4_uni_pf_kt')
+                uni_pf_keep_true = st.checkbox("保留满足 (True)", value=(True in pf_keep_choices), key='tool4_uni_pf_kt')
             with col2:
-                uni_pf_keep_false = st.checkbox("删除满足 (False)", value=True, key='tool4_uni_pf_kf')
+                uni_pf_keep_false = st.checkbox("删除满足 (False)", value=(False in pf_keep_choices), key='tool4_uni_pf_kf')
+
+            # 从 saved_config 提取后置过滤规则（如果存在）
+            postf_rule_list = saved_config.get('unified_postf_rule_choices', ['pct:<50', 'pct:<70', 'pct:<80']) if (reuse_config and saved_config) else ['pct:<50', 'pct:<70', 'pct:<80']
+            postf_keep_choices = saved_config.get('unified_postf_keep_choices', [True, False]) if (reuse_config and saved_config) else [True, False]
 
             st.markdown("**后置过滤角色规则**（独立配置）")
             uni_postf_rules = st.text_input(
                 "后置过滤规则（逗号分隔）",
-                value="pct:<50, pct:<70, pct:<80",
+                value=", ".join(postf_rule_list),
                 key='tool4_uni_postf_rules',
             )
             col1, col2 = st.columns(2)
             with col1:
-                uni_postf_keep_true = st.checkbox("保留满足 (True)", value=True, key='tool4_uni_postf_kt')
+                uni_postf_keep_true = st.checkbox("保留满足 (True)", value=(True in postf_keep_choices), key='tool4_uni_postf_kt')
             with col2:
-                uni_postf_keep_false = st.checkbox("删除满足 (False)", value=True, key='tool4_uni_postf_kf')
+                uni_postf_keep_false = st.checkbox("删除满足 (False)", value=(False in postf_keep_choices), key='tool4_uni_postf_kf')
+
+            # 从 saved_config 提取组合数范围（如果存在）
+            sf_combo_range = saved_config.get('sf_combination_count_range', (2, 2)) if (reuse_config and saved_config) else (2, 2)
+            pf_combo_range = saved_config.get('pf_combination_count_range', (1, 1)) if (reuse_config and saved_config) else (1, 1)
+            postf_combo_range = saved_config.get('postf_combination_count_range', (1, 1)) if (reuse_config and saved_config) else (1, 1)
 
             st.markdown("**三角色组合数范围**（控制各角色实际采样的因子数量）")
             st.caption("组合数范围 (min, max) 决定每个 trial 采样多少个因子。例如 (2,2)=双因子组合，(1,1)=单因子。")
             col1, col2, col3 = st.columns(3)
             with col1:
                 sf_combo_min = st.number_input(
-                    "筛选组合数最小", value=2, min_value=1, step=1,
+                    "筛选组合数最小", value=sf_combo_range[0], min_value=1, step=1,
                     disabled=not uni_sf_enable,
                     key='tool4_sf_combo_min',
                 )
                 sf_combo_max = st.number_input(
-                    "筛选组合数最大", value=2, min_value=1, step=1,
+                    "筛选组合数最大", value=sf_combo_range[1], min_value=1, step=1,
                     disabled=not uni_sf_enable,
                     key='tool4_sf_combo_max',
                 )
             with col2:
                 pf_combo_min = st.number_input(
-                    "前置过滤组合数最小", value=1, min_value=1, step=1,
+                    "前置过滤组合数最小", value=pf_combo_range[0], min_value=1, step=1,
                     disabled=not uni_pf_enable,
                     key='tool4_pf_combo_min',
                 )
                 pf_combo_max = st.number_input(
-                    "前置过滤组合数最大", value=1, min_value=1, step=1,
+                    "前置过滤组合数最大", value=pf_combo_range[1], min_value=1, step=1,
                     disabled=not uni_pf_enable,
                     key='tool4_pf_combo_max',
                 )
             with col3:
                 postf_combo_min = st.number_input(
-                    "后置过滤组合数最小", value=1, min_value=1, step=1,
+                    "后置过滤组合数最小", value=postf_combo_range[0], min_value=1, step=1,
                     disabled=not uni_postf_enable,
                     key='tool4_postf_combo_min',
                 )
                 postf_combo_max = st.number_input(
-                    "后置过滤组合数最大", value=1, min_value=1, step=1,
+                    "后置过滤组合数最大", value=postf_combo_range[1], min_value=1, step=1,
                     disabled=not uni_postf_enable,
                     key='tool4_postf_combo_max',
                 )
@@ -453,25 +532,35 @@ def main():
                 f"为所有选中因子应用统一的参数范围 (start, stop, step)。"
                 f"config.py 中已有筛选因子: {', '.join(sorted(config_sf)) if config_sf else '（无）'}"
             )
+
+            # 从 saved_config 提取旧模式参数（如果存在）
+            sf_space = saved_config.get('screening_factor_space', {}) if (reuse_config and saved_config) else {}
+            default_sf_factors = list(sf_space.keys()) if sf_space else [n for n in ['Alpha_001', 'Alpha_002', 'Alpha_003', 'Alpha_004'] if n in all_factors]
+
             sf_factors = ui_common.render_factor_selector(
                 "因子名称",
                 all_factors,
-                default=[n for n in ['Alpha_001', 'Alpha_002', 'Alpha_003', 'Alpha_004'] if n in all_factors],
+                default=default_sf_factors,
                 key='tool4_sf_factors',
             )
             if sf_factors:
                 overlap_sf = [f for f in sf_factors if f in config_sf]
                 if overlap_sf:
-                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（将覆盖 config 配置）")
+                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_sf)}（按当前模式处理：replace=覆盖，overlap=并集）")
                 else:
                     st.caption("☑️ 选中因子均不在 config.py 中（将与 config 因子合并搜索）")
+
+            # 参数范围默认值
+            first_sf_factor = list(sf_space.keys())[0] if sf_space else None
+            sf_default_range = sf_space.get(first_sf_factor, {}).get('param_range', (10, 61, 10)) if first_sf_factor else (10, 61, 10)
+
             col1, col2, col3 = st.columns(3)
             with col1:
-                sf_start = st.number_input("param start", value=10, step=1, key='tool4_sf_start')
+                sf_start = st.number_input("param start", value=sf_default_range[0], step=1, key='tool4_sf_start')
             with col2:
-                sf_stop = st.number_input("param stop", value=61, step=1, key='tool4_sf_stop')
+                sf_stop = st.number_input("param stop", value=sf_default_range[1], step=1, key='tool4_sf_stop')
             with col3:
-                sf_step = st.number_input("param step", value=10, min_value=1, step=1, key='tool4_sf_step')
+                sf_step = st.number_input("param step", value=sf_default_range[2], min_value=1, step=1, key='tool4_sf_step')
 
             col1, col2, col3 = st.columns(3)
             with col1:
@@ -531,7 +620,7 @@ def main():
             if pf_factors:
                 overlap_pf = [f for f in pf_factors if f in config_pf]
                 if overlap_pf:
-                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_pf)}（将覆盖 config 配置）")
+                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_pf)}（按当前模式处理：replace=覆盖，overlap=并集）")
                 else:
                     st.caption("☑️ 选中因子均不在 config.py 中（将与 config 因子合并搜索）")
             col1, col2, col3 = st.columns(3)
@@ -543,7 +632,7 @@ def main():
                 pf_step = st.number_input("param step", value=10, min_value=1, step=1, key='tool4_pf_step')
             pf_rules = st.text_input(
                 "过滤规则（逗号分隔，如 pct:<30, pct:<50, val:==0）",
-                value="pct:<30, pct:<50, pct:<70, pct:<80",
+                value="pct:<20, pct:<30, pct:<40,pct:<50, pct:<60, pct:<70, pct:<80",
                 key='tool4_pf_rules',
             )
 
@@ -576,7 +665,7 @@ def main():
             if postf_factors:
                 overlap_postf = [f for f in postf_factors if f in config_postf]
                 if overlap_postf:
-                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_postf)}（将覆盖 config 配置）")
+                    st.info(f"📋 与 config.py 重叠的因子: {', '.join(overlap_postf)}（按当前模式处理：replace=覆盖，overlap=并集）")
                 else:
                     st.caption("☑️ 选中因子均不在 config.py 中（将与 config 因子合并搜索）")
             col1, col2, col3 = st.columns(3)
@@ -588,7 +677,7 @@ def main():
                 postf_step = st.number_input("param step", value=10, min_value=1, step=1, key='tool4_postf_step')
             postf_rules = st.text_input(
                 "过滤规则（逗号分隔，如 pct:<50, pct:<70, val:>0）",
-                value="pct:<50, pct:<70, pct:<80",
+                value="pct:<20, pct:<30, pct:<40,pct:<50, pct:<60, pct:<70, pct:<80",
                 key='tool4_postf_rules',
             )
 

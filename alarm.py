@@ -36,6 +36,7 @@ TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [
     'strategy.Alpha_076_ER_BreakoutPct',
+    'strategy.Alpha_074_ER_RSI_QuoteVolumeVar',
     'strategy.TMV_ER_KDJJ_多头止盈',
     'strategy.SVWapBias_CciBiasDiff_ATR',
     'strategy.ATR_AO_NATR_Pct',

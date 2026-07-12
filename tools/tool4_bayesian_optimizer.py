@@ -1283,12 +1283,18 @@ UNIFIED_SF_ENABLE = True    # 筛选角色空间启用搜索
 UNIFIED_PF_ENABLE = False   # 前置过滤角色空间启用搜索
 UNIFIED_POSTF_ENABLE = False  # 后置过滤角色空间启用搜索
 
-# 三角色覆盖/合并模式（仅在对应 UNIFIED_*_ENABLE=True 时生效）
+# 三角色覆盖/合并模式
 # 'replace': 覆盖 config 中同名因子（保留 config 中不同名的因子）
-# 'overlap': 与 config 因子合并搜索（保留 config 全部因子 + 统一池采样的因子）
-UNIFIED_SF_MODE = 'replace'        # 筛选角色模式
-UNIFIED_PF_MODE = 'replace'        # 前置过滤角色模式
-UNIFIED_POSTF_MODE = 'replace'     # 后置过滤角色模式
+# 'overlap': 与 config 因子合并搜索（保留 config 全部因子 + 统一池采样的因子），即"取并集"
+#
+# 注意：当某角色 UNIFIED_*_ENABLE=False（未启用搜索）时，该角色直接使用 config.py
+# 的原始因子配置，MODE 设置不生效。但取并集的效果仍然存在——config.py 中的因子
+# 会被完整保留并参与回测，只是不会从统一池中额外采样新因子。
+# 只有当 UNIFIED_*_ENABLE=True 时，overlap 才会在 config 因子的基础上追加统一池
+# 采样的因子，形成真正的并集。
+UNIFIED_SF_MODE = 'overlap'        # 筛选角色模式（默认取并集）
+UNIFIED_PF_MODE = 'overlap'        # 前置过滤角色模式（默认取并集）
+UNIFIED_POSTF_MODE = 'overlap'     # 后置过滤角色模式（默认取并集）
 
 # 筛选因子的排序方向和权重范围（统一模式下所有筛选因子共享）
 UNIFIED_SF_ASCENDING_CHOICES = [False, True]
@@ -2579,10 +2585,77 @@ class BayesianOptimizer:
             logger.warning("缺少 plotly 库，无法生成交互式图表。安装: pip install plotly")
 
 
+def _build_run_config():
+    """构建 tool4 的运行参数配置（供 checkpoint 保存）"""
+    run_config = {
+        "mode": "unified" if USE_UNIFIED_FACTOR_SPACE else "old",
+        "n_trials": N_TRIALS,
+        "n_jobs": N_JOBS,
+        "output_dir": OUTPUT_DIR,
+        "search_space": SEARCH_SPACE,
+    }
+
+    if USE_UNIFIED_FACTOR_SPACE:
+        run_config.update({
+            "unified_factor_space": UNIFIED_FACTOR_SPACE,
+            "unified_sf_enabled": UNIFIED_SF_ENABLED,
+            "unified_pf_enabled": UNIFIED_PF_ENABLED,
+            "unified_postf_enabled": UNIFIED_POSTF_ENABLED,
+            "unified_sf_enable": UNIFIED_SF_ENABLE,
+            "unified_pf_enable": UNIFIED_PF_ENABLE,
+            "unified_postf_enable": UNIFIED_POSTF_ENABLE,
+            "unified_sf_mode": UNIFIED_SF_MODE,
+            "unified_pf_mode": UNIFIED_PF_MODE,
+            "unified_postf_mode": UNIFIED_POSTF_MODE,
+            "unified_sf_ascending_choices": UNIFIED_SF_ASCENDING_CHOICES,
+            "unified_sf_weight_range": UNIFIED_SF_WEIGHT_RANGE,
+            "unified_pf_rule_choices": UNIFIED_PF_RULE_CHOICES,
+            "unified_pf_keep_choices": UNIFIED_PF_KEEP_CHOICES,
+            "unified_postf_rule_choices": UNIFIED_POSTF_RULE_CHOICES,
+            "unified_postf_keep_choices": UNIFIED_POSTF_KEEP_CHOICES,
+            "sf_combination_count_range": SF_COMBINATION_COUNT_RANGE,
+            "pf_combination_count_range": PF_COMBINATION_COUNT_RANGE,
+            "postf_combination_count_range": POSTF_COMBINATION_COUNT_RANGE,
+        })
+    else:
+        run_config.update({
+            "screening_factor_space": SCREENING_FACTOR_SPACE,
+            "pre_filter_space": PRE_FILTER_SPACE,
+            "post_filter_space": POST_FILTER_SPACE,
+            "sf_combination_count_range": SF_COMBINATION_COUNT_RANGE,
+        })
+
+    return run_config
+
+
+def _save_run_config(ckpt_path=None):
+    """保存运行参数配置到 checkpoint"""
+    try:
+        from tools.checkpoint_manager import CheckpointManager
+
+        if ckpt_path is None:
+            ckpt_dir = os.path.join(OUTPUT_DIR, "checkpoint")
+            os.makedirs(ckpt_dir, exist_ok=True)
+            ckpt_path = os.path.join(ckpt_dir, "tool4_checkpoint.json")
+
+        run_config = _build_run_config()
+        task_signature = _build_cache_fingerprint_config()
+        ckpt = CheckpointManager(ckpt_path, task_signature=str(task_signature))
+        ckpt.set_run_config(run_config)
+        logger.info(f"💾 运行参数配置已保存到 checkpoint: {ckpt_path}")
+        return ckpt
+    except Exception as e:
+        logger.warning(f"保存 checkpoint 失败: {e}")
+        return None
+
+
 def main():
     logger.info("=" * 80)
     logger.info("贝叶斯优化参数搜索程序 (Optuna)")
     logger.info("=" * 80)
+
+    # 保存运行参数配置（供 UI 下次复用）
+    _save_run_config()
 
     optimizer = BayesianOptimizer(config)
     study = optimizer.optimize()
