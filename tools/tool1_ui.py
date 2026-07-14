@@ -37,6 +37,11 @@ TOOL1_FILE_ORDER = [
 def main():
     results_dir = str(PROJECT_ROOT / 'data' / 'tool1结果')
 
+    # M1-5 修复: 闭包变量用于主线程预读 session_state
+    # 原 bug: target() 在 wrapper 子线程内读取 st.session_state，
+    # Streamlit 的 session_state 仅在主线程可安全访问，子线程访问会抛异常或返回不一致状态
+    config_snapshot = {}
+
     def run_config():
         col1, col2 = st.columns(2)
         with col1:
@@ -56,14 +61,20 @@ def main():
 
         st.info(
             f"将从 config.py 加载 {len(tool1.config.factor_config.get('screening_factors', []))} 个筛选因子进行分析。\n"
-            f"结果输出到: `data/因子分析结果/`"
+            f"结果输出到: `data/tool1结果/`"  # m4 修复: 与 results_dir 一致
         )
-        return st.button("🚀 运行因子分析", type="primary", key="run_tool1")
+        clicked = st.button("🚀 运行因子分析", type="primary", key="run_tool1")
+        if clicked:
+            # 按钮点击时（主线程）立即快照 session_state，供子线程使用
+            config_snapshot['use_pre_filter'] = st.session_state.get('tool1_use_pre_filter', True)
+            config_snapshot['skip_factor_calculation'] = st.session_state.get('tool1_skip_calc', True)
+        return clicked
 
     def target():
+        # M1-5 修复: 使用主线程预读的快照，子线程不再访问 st.session_state
         tool1.run_factor_analysis(
-            use_pre_filter=st.session_state.get('tool1_use_pre_filter', True),
-            skip_factor_calculation=st.session_state.get('tool1_skip_calc', True),
+            use_pre_filter=config_snapshot.get('use_pre_filter', True),
+            skip_factor_calculation=config_snapshot.get('skip_factor_calculation', True),
         )
 
     ui_common.render_run_panel(

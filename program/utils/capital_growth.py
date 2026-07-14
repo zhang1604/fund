@@ -7,8 +7,7 @@
 
 import os
 import logging
-from datetime import datetime, timedelta
-from typing import Any, Dict, Optional, Tuple
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -47,14 +46,14 @@ def load_from_hdf(file_path, verbose=False):
                 try:
                     # 加载基金数据
                     data[symbol] = store.get(key)
-                    
-                except Exception as e:
+
+                except Exception:
                     # print(f"[ERROR] 加载基金 {symbol} 失败: {str(e)}")
                     continue
-                    
+
         # print(f"[OK] 成功从{file_path} 加载{len(data)} 只基金的数据")
         return data
-    except Exception as e:
+    except Exception:
         # print(f"[ERROR] 从HDF文件加载数据失败: {str(e)}")
         import traceback
         traceback.print_exc()
@@ -261,13 +260,17 @@ def delete_pre_filter(fund_data, pre_filter_factors, verbose=False):
             
             if factor_col_name in df.columns:
                 # 解析过滤规则
+                # C5 修复: 校验 filter_rule 格式，无 ':' 时跳过而非 IndexError
                 rule_parts = filter_rule.split(':')
+                if len(rule_parts) < 2:
+                    logger.warning(f"过滤规则格式错误（缺少 ':'）: '{filter_rule}'，跳过该规则")
+                    continue
                 rule_type = rule_parts[0]
                 rule_value = rule_parts[1]
-                
+
                 # 获取最新的因子值
                 latest_value = df[factor_col_name].iloc[-1] if not df.empty else None
-                
+
                 # 如果值为NaN，则跳过该基金的过滤（保留）
                 if pd.isna(latest_value):
                     continue
@@ -346,12 +349,16 @@ def delete_pre_filter(fund_data, pre_filter_factors, verbose=False):
                         if not condition_met:
                             is_valid = False
                             removed_count += 1
+                            # M2-6 修复: 命中剔除条件后立即 break，避免多规则命中时同一基金被重复计数
+                            break
                             # print(f"  剔除基金 {symbol}: 不满足条件{factor_col_name} {filter_rule}")
                     else:
                         # 删除满足条件的基金，如果满足条件则标记为无效
                         if condition_met:
                             is_valid = False
                             removed_count += 1
+                            # M2-6 修复: 命中剔除条件后立即 break，避免多规则命中时同一基金被重复计数
+                            break
                             # print(f"  剔除基金 {symbol}: 满足条件 {factor_col_name} {filter_rule}")
             else:
                 if verbose:
@@ -697,10 +704,14 @@ def delete_post_filtering(score_df, fund_data, post_filter_factors):
                 
                 if factor_col_name in df.columns:
                     # 解析过滤规则
+                    # C5 修复: 校验 filter_rule 格式，无 ':' 时跳过而非 IndexError
                     rule_parts = filter_rule.split(':')
+                    if len(rule_parts) < 2:
+                        logger.warning(f"后置过滤规则格式错误（缺少 ':'）: '{filter_rule}'，跳过该规则")
+                        continue
                     rule_type = rule_parts[0]
                     rule_value = rule_parts[1]
-                    
+
                     # 获取最新的因子值
                     latest_value = df[factor_col_name].iloc[-1] if not df.empty else None
                     
@@ -826,25 +837,36 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     logger = logging.getLogger(f'rebalance_{offset}')
     logger.setLevel(logging.INFO)
     logger.handlers = []
-    
+
+    # M2-3 修复: 辅助函数，确保 FileHandler 在任何 return 路径下都被关闭
+    # 原 bug: 仅在函数开头 `logger.handlers = []` 清理上次 handler，
+    # 但本次创建的 fh/ch 未 close，多次调用 calculate_capital_growth 会累积打开的文件句柄
+    def _close_handlers():
+        for h in list(logger.handlers):
+            try:
+                h.close()
+            except Exception:
+                pass
+            logger.removeHandler(h)
+
     if verbose:
         log_dir = os.path.join(fund_path, '..', '..', 'data', 'logs')
         os.makedirs(log_dir, exist_ok=True)
         safe_name = ''.join(c for c in strategy_name if c.isalnum() or c in ('_', '-', '（', '）'))
         log_file = os.path.join(log_dir, f'{safe_name}.log')
-        
+
         fh = logging.FileHandler(log_file, mode='a', encoding='utf-8')
         fh.setLevel(logging.INFO)
         ch = logging.StreamHandler()
         ch.setLevel(logging.INFO)
-        
+
         formatter = logging.Formatter('%(message)s')
         fh.setFormatter(formatter)
         ch.setFormatter(formatter)
-        
+
         logger.addHandler(fh)
         logger.addHandler(ch)
-        
+
         logger.info(f"\n{'='*60}")
         logger.info(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         logger.info(f"策略: {strategy_name}")
@@ -853,7 +875,10 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     if not fund_data:
         if verbose:
             print("未能加载基金数据，无法进行回测")
-        return pd.DataFrame()
+        # C4 修复: 返回二元组与调用方解包一致（step3_select_fund#151, tool2#335）
+        # 原 bug: 只返回 pd.DataFrame() 单值，调用方 `capital_df, last_rebalance_info = ...` 解包失败
+        _close_handlers()  # M2-3: 空数据 return 前关闭 handler
+        return pd.DataFrame(), None
 
     if verbose:
         print(f"成功加载 {len(fund_data)} 只基金的数据")
@@ -877,9 +902,11 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     
     # 初始化结果列表
     capital_curve = []
-    holdings_list = []  # 记录每日持仓信息
     current_holdings = {}  # 当前持仓 {symbol: {'shares': N, 'buy_price': P}}
-    current_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 100000  # 初始资金
+    # C6 修复: 统一 initial_usdt 默认值（原 L880 为 100000、L1147 为 10000，不一致）
+    # 使用 getattr 在函数开头一次性获取，避免后续 config.initial_usdt 无 hasattr 保护
+    initial_capital_value = getattr(config, 'initial_usdt', 10000)
+    current_capital = initial_capital_value  # 初始资金
     cash = current_capital  # 闲置现金
     last_rebalance_info = None  # 记录最后一次调仓信息
     
@@ -952,9 +979,7 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
                     else:
                         # 选取排名靠前的基金（不超过最大持仓数量）
                         selected_funds = score_df.head(max_holding)
-                        
-                        selected_count_before = len(selected_funds)
-                        
+
                         # ===步骤3: 后置过滤===
                         filtered_selected = delete_post_filtering(selected_funds, filtered_data, post_filter_factors)
                     
@@ -1125,7 +1150,8 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
     capital_df = pd.DataFrame(capital_curve)
     
     if not capital_df.empty:
-        capital_df['cumulative_return'] = (capital_df['capital'] / config.initial_usdt - 1) * 100
+        # C6 修复: 使用函数开头统一获取的 initial_capital_value，避免无 hasattr 保护
+        capital_df['cumulative_return'] = (capital_df['capital'] / initial_capital_value - 1) * 100
         if verbose:
             print(f"\n回测完成，最终资金 {current_capital:.2f}")
             print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
@@ -1148,7 +1174,8 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
             logger.info(f"  持仓基金: {', '.join([str(f['symbol']) for f in last_rebalance_info['selected_funds_list']])}")
     
     if not capital_df.empty:
-        initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 10000
+        # C6 修复: 使用函数开头统一获取的 initial_capital_value（默认值已统一为 10000）
+        initial_capital = initial_capital_value
         final_capital = capital_df['capital'].iloc[-1]
         cumulative_return = (final_capital / initial_capital - 1) * 100
         
@@ -1164,8 +1191,7 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
         winning_periods = len(returns[returns > 0])
         losing_periods = len(returns[returns < 0])
         win_rate = (winning_periods / len(returns)) * 100 if len(returns) > 0 else 0
-        
-        avg_return = returns.mean() * 100 if len(returns) > 0 else 0
+
         avg_win = returns[returns > 0].mean() * 100 if winning_periods > 0 else 0
         avg_loss = returns[returns < 0].mean() * 100 if losing_periods > 0 else 0
         profit_loss_ratio = abs(avg_win / avg_loss) if avg_loss != 0 else 0
@@ -1180,6 +1206,8 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
             logger.info(f"  胜率: {win_rate:.2f}% ({winning_periods}胜/{losing_periods}负)")
             logger.info(f"  盈亏比: {profit_loss_ratio:.2f}")
             logger.info(f"  交易天数: {len(capital_df)}")
-    
+
+    # M2-3 修复: 正常返回前关闭 handler（与空数据 return 路径一致）
+    _close_handlers()
     return capital_df, last_rebalance_info
 

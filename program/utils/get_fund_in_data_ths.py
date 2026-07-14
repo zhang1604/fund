@@ -1,22 +1,22 @@
+# -*- coding: utf-8 -*-
+"""场内 ETF 基金数据获取模块（同花顺数据源）
+
+通过 akshare 获取所有场内 ETF 基金列表，通过 mootdx 获取 K 线数据并更新。
+支持多线程并发与进度条显示。
+"""
+
 import pandas as pd
 import akshare as ak
 from mootdx.quotes import Quotes
 from mootdx.contrib.adjust import get_adjust_year
 import os
 from datetime import datetime
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
 import threading
 import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import config
-
-"""
-1.通过akshare获取所有场内ETF基金列表，通过mootdx获取K线数据
-2.更新K线数据
-3.增加进度条和多线程功能
-"""
 
 pd.set_option('display.max_rows', 5000)
 pd.set_option('expand_frame_repr', False)
@@ -29,8 +29,26 @@ symbol_list = response['基金代码'].tolist()
 
 print_lock = threading.Lock()
 
+# MC-9 修复: TDX 服务器 IP 从环境变量读取，支持多 IP 轮询回退
+# 原 bug: 硬编码 '101.227.73.79'，服务器不可用时无法切换
+TDX_SERVER_IPS = os.environ.get('TDX_SERVER_IPS', '101.227.73.79,115.238.90.165,117.184.140.156').split(',')
+TDX_SERVER_PORT = int(os.environ.get('TDX_SERVER_PORT', '7709'))
+
+def _create_tdx_client():
+    """尝试按顺序连接 TDX 服务器，返回首个可用客户端"""
+    for ip in TDX_SERVER_IPS:
+        ip = ip.strip()
+        if not ip:
+            continue
+        try:
+            client = Quotes.factory(market='std', ip=ip, port=TDX_SERVER_PORT)
+            return client
+        except Exception as e:
+            safe_print(f"⚠️ TDX 服务器 {ip}:{TDX_SERVER_PORT} 连接失败: {e}，尝试下一个")
+    raise RuntimeError(f"所有 TDX 服务器均不可用: {TDX_SERVER_IPS}")
+
 # 创建全局的 mootdx 客户端
-tdx_client = Quotes.factory(market='std', ip='101.227.73.79', port=7709)
+tdx_client = _create_tdx_client()
 
 
 def safe_print(*args, **kwargs):

@@ -1,3 +1,10 @@
+# -*- coding: utf-8 -*-
+"""企业微信通知模块
+
+通过 webhook 向企业微信群发送文本/Markdown 消息，
+用于回测完成、异常告警等关键事件的通知。
+"""
+
 import os
 import logging
 import requests
@@ -6,7 +13,8 @@ import pandas as pd
 from datetime import datetime
 
 # 修复 P1-02: 用 logging.exception 替代 try/except: pass
-# 全局 logger 名空间与项目其它模块保持一致: fund_rotation
+# 全局 logger 名空间与项目内其他模块保持一致: fund_rotation
+# MC-10 修复: 通知发送结果改用 logger 而非 print，便于生产环境日志收集
 logger = logging.getLogger('fund_rotation')
 
 
@@ -39,17 +47,17 @@ class WeChatNotifier:
                 timeout=10
             )
             result = response.json()
-            
+
             if result.get('errcode') == 0:
-                print("✅ 企业微信消息发送成功")
+                logger.info("企业微信消息发送成功")
                 return True
             else:
-                print(f"❌ 企业微信消息发送失败: {result.get('errmsg')}")
+                logger.error(f"企业微信消息发送失败: {result.get('errmsg')}")
                 return False
         except Exception as e:
-            print(f"❌ 发送企业微信消息时出错: {str(e)}")
+            logger.error(f"发送企业微信消息时出错: {e}")
             return False
-    
+
     def send_markdown_message(self, content):
         """
         发送Markdown消息到企业微信
@@ -75,17 +83,17 @@ class WeChatNotifier:
                 timeout=10
             )
             result = response.json()
-            
+
             if result.get('errcode') == 0:
-                print("✅ 企业微信消息发送成功")
+                logger.info("企业微信消息发送成功")
                 return True
             else:
-                print(f"❌ 企业微信消息发送失败: {result.get('errmsg')}")
+                logger.error(f"企业微信消息发送失败: {result.get('errmsg')}")
                 return False
         except Exception as e:
-            print(f"❌ 发送企业微信消息时出错: {str(e)}")
+            logger.error(f"发送企业微信消息时出错: {e}")
             return False
-    
+
     def send_backtest_notification(self, evaluation_results, holdings_df=None, config=None, capital_curve=None, last_rebalance_date=None, last_rebalance_info=None, fund_data=None):
         """
         发送回测结果通知到企业微信（整合alarm风格）
@@ -182,7 +190,7 @@ class WeChatNotifier:
 | 累积净值 | {eval_result['cumulative_net_value']:.2f} |
 | 年化收益率 | {eval_result['annual_return']:.2f}% |
 | 最大回撤 | {eval_result['max_drawdown']:.2f}% |
-| 年化收益/回撤比 | {eval_result['annual_return']/abs(eval_result['max_drawdown']):.2f} |
+| 年化收益/回撤比 | {(eval_result['annual_return']/abs(eval_result['max_drawdown']) if abs(eval_result.get('max_drawdown', 0)) > 1e-10 else 0):.2f} |
 | 夏普比率 | {eval_result.get('sharpe_ratio', 0):.2f} |
 | 胜率 | {eval_result['win_rate']:.2f}% |
 | 盈亏收益比 | {eval_result['profit_loss_ratio']:.2f} |
@@ -209,11 +217,13 @@ class WeChatNotifier:
                         content += f"- **前日涨跌幅**: {last_daily_return * 100:.2f}%\n"
 
                 if len(capital_curve) >= 5:
-                    weekly_change = capital_curve['capital'].iloc[-1] / capital_curve['capital'].iloc[-min(5, len(capital_curve))] - 1 if len(capital_curve) >= 5 else 0
+                    # m30 修复: 外层 if 已保证 len>=5，三元条件冗余
+                    weekly_change = capital_curve['capital'].iloc[-1] / capital_curve['capital'].iloc[-min(5, len(capital_curve))] - 1
                     content += f"- **周涨跌幅**: {weekly_change*100:.2f}%\n"
 
                 if len(capital_curve) >= 20:
-                    monthly_change = capital_curve['capital'].iloc[-1] / capital_curve['capital'].iloc[-min(20, len(capital_curve))] - 1 if len(capital_curve) >= 20 else 0
+                    # m30 修复: 外层 if 已保证 len>=20，三元条件冗余
+                    monthly_change = capital_curve['capital'].iloc[-1] / capital_curve['capital'].iloc[-min(20, len(capital_curve))] - 1
                     content += f"- **月涨跌幅**: {monthly_change*100:.2f}%\n"
 
             content += f"""
@@ -230,6 +240,9 @@ class WeChatNotifier:
                     last_rebalance_str = last_rebalance_date.strftime('%Y-%m-%d')
                 else:
                     last_rebalance_str = str(last_rebalance_date)
+
+                # MC-6 修复: 显式初始化 last_data_date，避免用 dir() 检查变量存在性（反模式）
+                last_data_date = None
 
                 if capital_curve is not None and not capital_curve.empty and 'current_period_days' in capital_curve.columns and 'total_period_days' in capital_curve.columns:
                     total_period_days = int(capital_curve['total_period_days'].iloc[-1])
@@ -263,8 +276,8 @@ class WeChatNotifier:
 
                 days_until_rebalance = max(0, total_period_days - days_since_rebalance)
 
-                data_date_str = last_data_date.strftime('%Y-%m-%d') if 'last_data_date' in dir() and last_data_date else last_rebalance_str
-                data_stale = 'last_data_date' in dir() and last_data_date and last_data_date < today
+                data_date_str = last_data_date.strftime('%Y-%m-%d') if last_data_date else last_rebalance_str
+                data_stale = last_data_date is not None and last_data_date < today
 
                 content += f"""
 ---
@@ -278,7 +291,8 @@ class WeChatNotifier:
 - **数据截止日期**: {data_date_str}{" ⚠️ 数据可能未更新" if data_stale else ""}
 """
 
-                progress = min(100, days_since_rebalance / total_period_days * 100)
+                # C12 修复: total_period_days 可能为 0（holding_period=0 配置错误），避免除零
+                progress = min(100, days_since_rebalance / total_period_days * 100) if total_period_days else 0
                 progress_bar_length = 15
                 filled_length = int(round(progress_bar_length * progress / 100))
                 progress_bar = '█' * filled_length + '░' * (progress_bar_length - filled_length)
@@ -371,7 +385,8 @@ class WeChatNotifier:
                 # 计算年化收益/回撤比
                 annual_return = eval_result.get('annual_return', 0)
                 max_drawdown = eval_result.get('max_drawdown', 0)
-                profit_drawdown_ratio = annual_return / abs(max_drawdown) if max_drawdown != 0 else 0
+                # m21 修复: 浮点数直接比较 != 0 不可靠，改用容差比较
+                profit_drawdown_ratio = annual_return / abs(max_drawdown) if abs(max_drawdown) > 1e-10 else 0
 
                 # 计算距离调仓天数
                 last_rebalance_date = result.get('last_rebalance_date')
@@ -495,6 +510,9 @@ class WeChatNotifier:
 
                 total_period_days = holding_period
 
+                # MC-6 修复: 显式初始化 last_data_date，避免用 dir() 检查变量存在性（反模式）
+                last_data_date = None
+
                 last_rebalance_ts = pd.Timestamp(last_rebalance_date)
                 today = pd.Timestamp(datetime.now().date())
 
@@ -525,8 +543,8 @@ class WeChatNotifier:
 
                 days_until_rebalance = max(0, total_period_days - days_since_rebalance)
 
-                data_date_str = last_data_date.strftime('%Y-%m-%d') if 'last_data_date' in dir() and last_data_date else last_rebalance_str
-                data_stale = 'last_data_date' in dir() and last_data_date and last_data_date < today
+                data_date_str = last_data_date.strftime('%Y-%m-%d') if last_data_date else last_rebalance_str
+                data_stale = last_data_date is not None and last_data_date < today
 
                 content += f"""
 ---
@@ -540,7 +558,8 @@ class WeChatNotifier:
 - **数据截止日期**: {data_date_str}{" ⚠️ 数据可能未更新" if data_stale else ""}
 """
 
-                progress = min(100, days_since_rebalance / total_period_days * 100)
+                # C12 修复: total_period_days 可能为 0（holding_period=0 配置错误），避免除零
+                progress = min(100, days_since_rebalance / total_period_days * 100) if total_period_days else 0
                 progress_bar_length = 15
                 filled_length = int(round(progress_bar_length * progress / 100))
                 progress_bar = '█' * filled_length + '░' * (progress_bar_length - filled_length)

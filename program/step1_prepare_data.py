@@ -3,10 +3,14 @@
 """
 
 import os
+import logging
 import pandas as pd
 import warnings
 from datetime import datetime
 from tqdm import tqdm
+
+# 修复 B4-6: 添加模块 logger，替代 print 用于错误场景
+logger = logging.getLogger('step1_prepare_data')
 
 def load_fund_data(config_module):
     """
@@ -27,7 +31,8 @@ def load_fund_data(config_module):
     fund_type_filter = config_module.data_config.get('fund_type', ['股票型'])
 
     if not os.path.exists(fund_path):
-        print(f"❌ 基金数据路径不存在: {fund_path}")
+        # 修复 B4-6: 改用 logger.error 替代 print，便于 UI 模式下被 LogCapture 捕获
+        logger.error(f"基金数据路径不存在: {fund_path}")
         return fund_data
 
     csv_files = [f for f in os.listdir(fund_path) if f.endswith('.csv')]
@@ -43,7 +48,6 @@ def load_fund_data(config_module):
                 continue
             
             symbol = df['symbol'].iloc[0]
-            name = df['name'].iloc[0]
             fund_type = df['type'].iloc[0] if 'type' in df.columns else 'unknown'
             
             if isinstance(fund_type_filter, list):
@@ -140,16 +144,33 @@ def save_to_hdf(data, config_module):
 
         if not os.path.exists(cache_dir):
             os.makedirs(cache_dir)
-        
-        # 保存到HDF文件
-        with pd.HDFStore(file_path, mode='w') as store:
+
+        # M1-11 修复: 原子写入，避免中途异常导致已有数据丢失
+        # 原 bug: `mode='w'` 直接截断目标文件，若写入过程中抛异常（如磁盘满、键冲突），
+        # 旧数据已被截断、新数据未完整写入，回测将无可用缓存。
+        # 修复: 先写 .tmp 文件，成功后用 os.replace 原子替换（同分区下原子且覆盖式）
+        tmp_path = file_path + '.tmp'
+        # 清理可能残留的 .tmp
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        with pd.HDFStore(tmp_path, mode='w') as store:
             for symbol, df in data.items():
                 # 确保symbol是字符串类型
                 symbol_key = str(symbol)
                 store.put(symbol_key, df, format='table')
+        # 原子替换：Windows 下若目标存在会失败，需先删除
+        if os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError as e:
+                print(f"⚠️ 删除旧缓存失败，将覆盖写入: {e}")
+        os.replace(tmp_path, file_path)
         print(f"✅ 数据已保存到 {file_path}")
     except Exception as e:
-        print(f"❌ 保存数据到HDF文件失败: {str(e)}")    
+        print(f"❌ 保存数据到HDF文件失败: {str(e)}")
 
 
 def prepare_data(config_module):

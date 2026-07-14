@@ -17,6 +17,13 @@ factors/_fast_ops.py
 """
 import numpy as np
 import pandas as pd
+# m35 修复: sliding_window_view 需要 numpy>=1.20，添加版本检查
+_np_version = tuple(int(x) for x in np.__version__.split('.')[:2])
+if _np_version < (1, 20):
+    raise ImportError(
+        f"factors/_fast_ops.py 需要 numpy>=1.20（sliding_window_view），"
+        f"当前版本: {np.__version__}，请升级: pip install 'numpy>=1.20'"
+    )
 from numpy.lib.stride_tricks import sliding_window_view
 
 
@@ -140,8 +147,19 @@ def Sub(x, y): return x - y
 
 
 def Div(x, y):
+    """安全除法：处理 y 为 0 的情况（pd.Series 和标量）。
+
+    MC-7 修复: 原 bug 仅处理 y 为 pd.Series 的情况，
+    当 y 是标量 0 时直接 `x / y` 返回 inf 而非 NaN，污染下游计算。
+    """
     if isinstance(y, pd.Series):
         return x / y.replace(0, np.nan)
+    # 标量 y
+    if y == 0:
+        # 返回与 x 形状一致的 NaN（若 x 是 Series 则返回 Series，若 x 是标量则返回 NaN）
+        if isinstance(x, pd.Series):
+            return pd.Series(np.nan, index=x.index)
+        return np.nan
     return x / y
 
 

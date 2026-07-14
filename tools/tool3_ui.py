@@ -10,7 +10,6 @@ import sys
 import os
 import time as time_module
 import threading
-from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -107,19 +106,12 @@ def main():
     if ui_common.is_tool_running():
         st.error("⛔ 另一个工具正在运行中，请等待其完成。")
         if st.button("🔓 强制解锁（上次运行异常退出时使用）", key="force_unlock_t3"):
-            # 修复 P0-5: 先通知工具停止并等待线程退出，再释放锁
-            # 避免线程仍在跑时释放锁，导致下一个工具并发污染 HDF 缓存
-            _evt = threading.Event()
-            _evt.set()
-            tool3.set_control_events(stop_event=_evt)
-            _st = ui_common.check_run_state()
-            if _st is not None and _st.get('running'):
-                _th = _st.get('thread')
-                if _th is not None and _th.is_alive():
-                    _th.join(timeout=5)
-            if ui_common._tool_lock.locked():
-                ui_common._tool_lock.release()
-            ui_common.clear_run_state()
+            # 修复 H-6/H-11: 使用原子化 force_unlock 替代内联 TOCTOU 竞争逻辑
+            def _stop_tool3():
+                _evt = threading.Event()
+                _evt.set()
+                tool3.set_control_events(stop_event=_evt)
+            ui_common.force_unlock(stop_func=_stop_tool3)
             st.rerun()
         st.stop()
 
@@ -155,8 +147,11 @@ def main():
         opt_ol = st.checkbox("启用", value=True, key='tool3_opt_ol')
         if opt_ol:
             c1, c2, c3 = st.columns(3)
-            with c1: ol_start = st.number_input("start", value=0, step=1, key='tool3_ol_start')
-            with c2: ol_stop = st.number_input("stop", value=4, step=1, key='tool3_ol_stop')
+            # 修复 C-3: 添加 max_value=MAX_OFFSET_DAYS_HARD_CAP，防止 UI 输入超限 offset
+            # 导致未来函数泄露（assert_offset_safe 在 tool3.main 入口拦截，UI 层先防）
+            from config_base import MAX_OFFSET_DAYS_HARD_CAP
+            with c1: ol_start = st.number_input("start", value=0, min_value=0, max_value=MAX_OFFSET_DAYS_HARD_CAP, step=1, key='tool3_ol_start')
+            with c2: ol_stop = st.number_input("stop", value=4, min_value=0, max_value=MAX_OFFSET_DAYS_HARD_CAP, step=1, key='tool3_ol_stop')
             with c3: ol_step = st.number_input("step", value=1, min_value=1, step=1, key='tool3_ol_step')
 
     any_enabled = any([opt_hp, opt_mhc, opt_rf, opt_ol])

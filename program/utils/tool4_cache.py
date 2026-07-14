@@ -30,7 +30,6 @@ tool4 缓存文件系统
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import hashlib
 import uuid
@@ -329,7 +328,11 @@ class CacheStore:
             cache_dir = self.cache_root / cache_id
             if not cache_dir.exists():
                 return False
-            shutil.rmtree(cache_dir, ignore_errors=True)
+            # m23 修复: ignore_errors=True 会吞掉删除失败错误，改为记录日志
+            try:
+                shutil.rmtree(cache_dir)
+            except OSError as e:
+                logger.warning(f"删除缓存目录 {cache_dir} 失败: {e}")
             self._manifest_remove(cache_id)
             logger.info(f"[CacheStore] 删除缓存 {cache_id}")
             return True

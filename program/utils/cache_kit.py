@@ -8,8 +8,7 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
+import logging
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -115,8 +114,9 @@ def cache_invalidate(path: Path | str) -> None:
         try:
             if p.exists():
                 p.unlink()
-        except OSError:
-            pass
+        except OSError as e:
+            # m24 修复: 记录删除失败日志，不再静默 pass
+            logging.getLogger('cache_kit').debug(f"删除缓存文件 {p} 失败: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -226,5 +226,6 @@ def invalidate_hdf_cache(cache_path: Path | str) -> None:
         try:
             if p.exists():
                 p.unlink()
-        except OSError:
-            pass
+        except OSError as e:
+            # m24 修复: 记录删除失败日志，不再静默 pass
+            logging.getLogger('cache_kit').debug(f"删除缓存文件 {p} 失败: {e}")

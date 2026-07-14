@@ -1,22 +1,22 @@
+# -*- coding: utf-8 -*-
+"""场内 ETF 基金数据获取模块（通达信数据源）
+
+通过 akshare 获取所有场内 ETF 基金列表，通过 mootdx 获取 K 线数据并更新。
+支持多线程并发与进度条显示。
+"""
+
 import pandas as pd
 import akshare as ak
 from mootdx.quotes import Quotes
 import os
-from datetime import datetime
 import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
 import threading
 import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import config
-
-"""
-1.通过akshare获取所有场内ETF基金列表，通过mootdx获取K线数据
-2.更新K线数据
-3.增加进度条和多线程功能
-"""
-
 pd.set_option('display.max_rows', 5000)
 pd.set_option('expand_frame_repr', False)
 pd.set_option('display.unicode.ambiguous_as_wide', True)
@@ -38,9 +38,7 @@ def safe_print(*args, **kwargs):
         print(*args, **kwargs)
 
 
-def getklinse(symbol, max_retries=1):
-    global tdx_client
-    
+def getklinse(symbol, max_retries=3):
     for attempt in range(max_retries):
         try:
             start_date_str = config.data_config.get('start_date', '2020-01-01')
@@ -58,7 +56,10 @@ def getklinse(symbol, max_retries=1):
                 data = data.rename(columns={
                     'datetime': 'date',
                 })
-                data = data[['date', 'open', 'close', 'high', 'low', 'vol', 'volume', 'amount']]
+                # m29 修复: 硬编码列名改为按存在性筛选，避免 KeyError
+                REQUIRED_COLS = ['date', 'open', 'close', 'high', 'low', 'vol', 'volume', 'amount']
+                available_cols = [c for c in REQUIRED_COLS if c in data.columns]
+                data = data[available_cols]
                 
                 all_data.append(data)
                 
@@ -82,8 +83,9 @@ def getklinse(symbol, max_retries=1):
         except Exception as e:
             safe_print(f"Error fetching data for {symbol}: {e}. Retrying ({attempt + 1}/{max_retries})...")
 
-        # if attempt < max_retries - 1:
-        #     time.sleep()
+        # m33 修复: 重试之间加退避，避免立即重试再次失败
+        if attempt < max_retries - 1:
+            time.sleep(1 * (attempt + 1))  # 1s, 2s, 3s 退避
 
     safe_print(f"Failed to fetch data for {symbol} after {max_retries} retries.")
     return pd.DataFrame()

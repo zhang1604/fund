@@ -2,23 +2,33 @@
 基金选择模块
 按照持仓周期循环进行基金选择和收益计算"""
 
-from typing import Any
+import importlib.util
 import pandas as pd
-import numpy as np
 import os
-import logging
-from datetime import datetime, timedelta
-from tqdm import tqdm
+from datetime import datetime
 
-try:
-    from program.utils.wechat_notifier import WeChatNotifier
-    WECHAT_NOTIFIER_AVAILABLE = True
-except ImportError:
-    WECHAT_NOTIFIER_AVAILABLE = False
+# 能力探测：检查 wechat_notifier 模块是否可用（不实际导入，避免副作用）
+WECHAT_NOTIFIER_AVAILABLE = importlib.util.find_spec('program.utils.wechat_notifier') is not None
+if not WECHAT_NOTIFIER_AVAILABLE:
     print("❌ 警告: 未找到 wechat_notifier 模块，将不发送企业微信通知")
 
 # 修复 P2-07: 拆出 calculate_capital_growth / load_from_hdf 到 program/utils/capital_growth.py
-from program.utils.capital_growth import calculate_capital_growth, load_from_hdf, optimize_fund_data_index, build_slim_fund_data
+# 保留 optimize_fund_data_index / build_slim_fund_data 的 re-export 以向后兼容下游引用
+from program.utils.capital_growth import (
+    calculate_capital_growth,
+    load_from_hdf,
+    optimize_fund_data_index,
+    build_slim_fund_data,
+)
+
+# 显式声明 re-exports（pyflakes 据此不再标记为 unused import）
+__all__ = [
+    'calculate_capital_growth',
+    'load_from_hdf',
+    'optimize_fund_data_index',
+    'build_slim_fund_data',
+    'WECHAT_NOTIFIER_AVAILABLE',
+]
 
 
 def load_benchmark_data(config):
@@ -128,41 +138,60 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False, fund
 
     benchmark_data1, benchmark_data2 = load_benchmark_data(config)
 
+    # C3 修复: 将 offset_list 解析移到 if 块外，无论是否传入参数都执行回测
+    # 原 bug: capital_df 和 last_rebalance_info 仅在 if offset_list is None 块内定义，
+    # 当调用方传入 offset_list 参数时（非 None），跳过整个块，
+    # 后续 `if not capital_df.empty` 和 `last_rebalance_info` 引用未定义变量 → NameError
+    # 修复: 若传入 offset_list 则直接使用，否则从 config 读取
     if offset_list is None:
-        # 执行回测
-        print("=" * 80)
-        print("开始基金选择和收益计算")
-        print("=" * 80)
-        
-        # 从config中读取offset_list配置
         offset_list = getattr(config, 'offset_list', [0])
-        print(f"⚙️ Offset配置: {offset_list}")
-        
-        # 从config中读取reallocate_funds配置
-        # reallocate_funds=True: 启用资金重新分配（剔除基金后资金平均分配到剩余基金）
-        # reallocate_funds=False: 不启用资金重新分配（按原计划分配）
-        reallocate_funds = config.reallocate_funds if hasattr(config, 'reallocate_funds') else True
-        print(f"⚙️资金重新分配模式: {'启用（满仓）' if reallocate_funds else '禁用（部分仓位）'}")
-        
-        # 初始化last_rebalance_info
-        last_rebalance_info = None
-        
+    print(f"⚙️ Offset配置: {offset_list}")
+
+    # 从config中读取reallocate_funds配置
+    # reallocate_funds=True: 启用资金重新分配（剔除基金后资金平均分配到剩余基金）
+    # reallocate_funds=False: 不启用资金重新分配（按原计划分配）
+    reallocate_funds = config.reallocate_funds if hasattr(config, 'reallocate_funds') else True
+    print(f"⚙️资金重新分配模式: {'启用（满仓）' if reallocate_funds else '禁用（部分仓位）'}")
+
+    # 初始化last_rebalance_info
+    last_rebalance_info = None
+
+    # C6 修复（select_funds 内部）: 统一 initial_usdt 默认值，与 capital_growth.py 保持一致
+    # 原 L196 默认值为 100000，与 capital_growth 默认值 10000 不一致；L223 直接访问 config.initial_usdt 无 hasattr 保护
+    initial_capital_value = getattr(config, 'initial_usdt', 10000)
+
+    if True:  # 原先的 if offset_list is None 已提升为无条件执行
+
         if len(offset_list) == 1:
             capital_df, last_rebalance_info = calculate_capital_growth(config, offset=offset_list[0], notifier=notifier, alarm_mode=alarm_mode, fund_data=fund_data)
         else:
             capital_df_list = []
+            # M2-8 修复: 多 offset 合并时累积所有 offset 的调仓信息
+            # 原 bug: 循环内 `last_rebalance_info = offset_last_rebalance` 每次覆盖，
+            # 仅保留最后一个 offset 的信息，更早 offset 的调仓信息丢失
+            all_rebalance_infos = []
             for offset in offset_list:
                 print(f"\n{'='*80}")
                 print(f"开始处理Offset {offset}")
                 print(f"{'='*80}")
-                
+
                 capital_df_offset, offset_last_rebalance = calculate_capital_growth(config, offset=offset, notifier=notifier, alarm_mode=alarm_mode, fund_data=fund_data)
                 capital_df_offset['offset'] = offset
                 capital_df_list.append(capital_df_offset)
-                
-                last_rebalance_info = offset_last_rebalance
-                
+
+                last_rebalance_info = offset_last_rebalance  # 保留最后一个（向后兼容）
+                if offset_last_rebalance is not None:
+                    all_rebalance_infos.append({
+                        'offset': offset,
+                        **offset_last_rebalance,
+                    })
+
                 print(f"✅ Offset {offset} 完成")
+
+            # 把所有 offset 的调仓信息附加到 last_rebalance_info 供下游使用
+            if last_rebalance_info is not None:
+                last_rebalance_info = dict(last_rebalance_info)
+                last_rebalance_info['all_rebalance_infos'] = all_rebalance_infos
             
             valid_dfs = [df for df in capital_df_list if not df.empty and 'daily_return' in df.columns and 'date' in df.columns]
             if valid_dfs:
@@ -182,7 +211,7 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False, fund
                 merged_df['daily_return'] = merged_df[return_cols].mean(axis=1)
                 merged_df = merged_df.sort_index()
                 
-                initial_capital = config.initial_usdt if hasattr(config, 'initial_usdt') else 100000
+                initial_capital = initial_capital_value  # C6 修复: 使用函数开头统一获取的值
                 merged_df['capital'] = initial_capital * (1 + merged_df['daily_return']).cumprod()
                 merged_df['cumulative_return'] = (merged_df['capital'] / initial_capital - 1) * 100
                 merged_df['date'] = merged_df.index
@@ -209,7 +238,7 @@ def select_funds(config, offset_list=None, notifier=None, alarm_mode=False, fund
             print("\n" + "=" * 80)
             print("📊  回测结果摘要")
             print("=" * 80)
-            print(f"初始资金: {config.initial_usdt:.2f}")
+            print(f"初始资金: {initial_capital_value:.2f}")  # C6 修复: 使用 getattr 保护后的值
             print(f"最终资金 {capital_df['capital'].iloc[-1]:.2f}")
             print(f"累计收益率 {capital_df['cumulative_return'].iloc[-1]:.2f}%")
             print(f"交易天数: {len(capital_df)}")

@@ -1,12 +1,13 @@
-"""
-回测性能模拟和策略评估模块
+# -*- coding: utf-8 -*-
+"""回测结果可视化模块（matplotlib 图表）
+
+绘制资金曲线、持仓分布、收益分布等图表，
+供 step3_select_fund 与各 tool 的结果展示调用。
 """
 
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 import os
-from datetime import datetime, timedelta
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Arial Unicode MS', 'DejaVu Sans']
@@ -35,7 +36,6 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     
     try:
         import plotly.graph_objects as go
-        import plotly.offline as pyo
         from plotly.subplots import make_subplots
     except ImportError:
         print("❌ Plotly未安装，尝试使用matplotlib绘制静态图表")
@@ -113,7 +113,12 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     # 添加基准线1（沪深300ETF，如果有）
 # 然后添加基准线（中间层）
     if benchmark_data1 is not None and not benchmark_data1.empty:
-        benchmark_normalized = benchmark_data1['close'] / benchmark_data1['close'].iloc[0]
+        # m28 修复: 基准归一化前检查首值是否为 0，避免除零产生 inf
+        first_close_1 = benchmark_data1['close'].iloc[0]
+        if first_close_1 != 0 and not pd.isna(first_close_1):
+            benchmark_normalized = benchmark_data1['close'] / first_close_1
+        else:
+            benchmark_normalized = benchmark_data1['close'] * 1.0  # 不归一化，原值展示
         fig.add_trace(
             go.Scatter(
                 x=benchmark_data1['date'],
@@ -127,7 +132,12 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
         )
 
     if benchmark_data2 is not None and not benchmark_data2.empty:
-        benchmark2_normalized = benchmark_data2['close'] / benchmark_data2['close'].iloc[0]
+        # m28 修复: 基准2 归一化同样检查首值
+        first_close_2 = benchmark_data2['close'].iloc[0]
+        if first_close_2 != 0 and not pd.isna(first_close_2):
+            benchmark2_normalized = benchmark_data2['close'] / first_close_2
+        else:
+            benchmark2_normalized = benchmark_data2['close'] * 1.0
         fig.add_trace(
             go.Scatter(
                 x=benchmark_data2['date'],
@@ -175,7 +185,12 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     
     # 在基准线终点添加数值标注
     if benchmark_data1 is not None and not benchmark_data1.empty:
-        benchmark_normalized = benchmark_data1['close'] / benchmark_data1['close'].iloc[0]
+        # m28 修复: 终点标注同样检查首值
+        first_close_1b = benchmark_data1['close'].iloc[0]
+        if first_close_1b != 0 and not pd.isna(first_close_1b):
+            benchmark_normalized = benchmark_data1['close'] / first_close_1b
+        else:
+            benchmark_normalized = benchmark_data1['close'] * 1.0
         if len(benchmark_normalized) > 0:
             b1_last_date = benchmark_data1['date'].iloc[-1]
             b1_last_value = benchmark_normalized.iloc[-1]
@@ -242,7 +257,10 @@ def plot_detailed_capital_curve(capital_curve, selected_funds=None, config=None,
     
     # 添加日收益率柱状图
     # 绘制日收益率
-    daily_returns = capital_curve['daily_return'] * 100
+    # MC-2 修复: 与 line 88 保持一致，使用 capital_curve_copy + fillna(0)
+    # 原 bug: L245 用 capital_curve（非 copy）+ 无 fillna，与 L88 数据源不一致，
+    # 且 NaN 值会导致 plotly 渲染异常或 colors 列表长度不匹配
+    daily_returns = capital_curve_copy['daily_return'].fillna(0) * 100
     colors = ['#dc2626' if x < 0 else '#16a34a' for x in daily_returns]  # 使用更鲜艳的颜色
     fig.add_trace(
         go.Bar(
@@ -461,7 +479,12 @@ def plot_capital_curve_static(capital_curve, config):
     if hasattr(config, 'benchmark_data') and config.benchmark_data is not None and not config.benchmark_data.empty:
         benchmark = config.benchmark_data
         # 标准化基准数据，使其起始值为1
-        benchmark_normalized = benchmark['close'] / benchmark['close'].iloc[0]
+        # m28 修复: 检查首值是否为 0，避免除零
+        first_close_b = benchmark['close'].iloc[0]
+        if first_close_b != 0 and not pd.isna(first_close_b):
+            benchmark_normalized = benchmark['close'] / first_close_b
+        else:
+            benchmark_normalized = benchmark['close'] * 1.0
         ax1.plot(benchmark['date'], benchmark_normalized, linewidth=2, label='基准指数')
     
     # 设置标题和标签

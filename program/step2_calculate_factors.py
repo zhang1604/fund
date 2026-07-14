@@ -3,15 +3,16 @@
 """
 
 import pandas as pd
-import numpy as np
 import importlib
-import warnings
+import logging
 import os
 import sys
-from datetime import datetime
 from tqdm import tqdm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# 修复 B4-5/B4-6: 添加模块 logger，替代 print 和静默 except
+logger = logging.getLogger('step2_calculate_factors')
 
 
 def load_from_hdf(file_path):
@@ -35,7 +36,8 @@ def load_from_hdf(file_path):
                     
         return data
     except Exception as e:
-        print(f"❌ 从HDF文件加载数据失败: {str(e)}")
+        # 修复 B4-5: 改用 logger.error 替代 print，便于 UI 模式下被 LogCapture 捕获
+        logger.error(f"从HDF文件加载数据失败: {file_path}: {e}")
         return {}
 
 def _import_factor(factor_name):
@@ -51,7 +53,10 @@ def _import_factor(factor_name):
     for module_path in [f'factors.{factor_name}', f'factors.Alpha_factors.{factor_name}']:
         try:
             return importlib.import_module(module_path)
-        except Exception:
+        except Exception as e:
+            # 修复 B4-6 + M1-10: 提升至 warning 级别（生产可见），便于运维定位缺失因子
+            # 原 bug: 仅 logger.debug，生产 INFO 级下对用户等效静默
+            logger.warning(f"导入因子模块 {module_path} 失败: {e}")
             continue
     return None
 
@@ -204,7 +209,8 @@ def calc_factors(config_module, fund_data=None):
         fund_data = load_from_hdf(market_data_file)
 
     if not fund_data:
-        print("❌ 未能加载基金数据，无法进行因子计算")
+        # 修复 B5-1: 改用 logger.error 替代 print，便于 UI 模式下被 LogCapture 捕获
+        logger.error("未能加载基金数据，无法进行因子计算")
         return {}
 
     pre_filter_factors = config_module.factor_config.get('pre_filter_factors', [])

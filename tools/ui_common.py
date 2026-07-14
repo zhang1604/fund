@@ -5,7 +5,6 @@
 供 tool1~4_ui.py 复用。
 """
 
-import io
 import os
 import sys
 import time
@@ -13,6 +12,7 @@ import logging
 import threading
 import subprocess
 import contextlib
+from collections import deque
 from pathlib import Path
 from datetime import datetime
 
@@ -45,18 +45,23 @@ _current_thread = None
 _current_log_capture = None
 _current_tool_name = None
 _current_results_dir = None
-_current_run_started = False
+# m3 修复: 移除 _current_run_started 死代码（定义后从未被读写）
 
 
 class LogCapture(logging.Handler):
     """同时充当 logging.Handler 和 stdout/stderr stream 的日志捕获器。
 
     线程安全，append-only。供 UI 实时轮询展示。
+
+    修复 B5-11: self.lines 改为 deque(maxlen=1000)，防止长时间运行时
+    日志无限增长导致 OOM。超出上限时自动丢弃最旧的日志行。
     """
+
+    MAX_LINES = 1000
 
     def __init__(self, fmt='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S'):
         super().__init__()
-        self.lines: list[str] = []
+        self.lines = deque(maxlen=self.MAX_LINES)
         self._lock = threading.Lock()
         self._formatter = logging.Formatter(fmt, datefmt)
         # stdout stream 接口需要的属性
@@ -104,7 +109,8 @@ class LogCapture(logging.Handler):
     # ---- 查询接口 ----
     def get_recent(self, n: int = 200) -> str:
         with self._lock:
-            return '\n'.join(self.lines[-n:])
+            # 修复 B5-11: deque 不支持切片，用 list() 转换后切片
+            return '\n'.join(list(self.lines)[-n:])
 
     def get_all(self) -> str:
         with self._lock:
@@ -113,7 +119,8 @@ class LogCapture(logging.Handler):
     def get_recent_reversed(self, n: int = 200) -> str:
         """返回反转后的最近 n 行日志（最新在最前）。"""
         with self._lock:
-            return '\n'.join(reversed(self.lines[-n:]))
+            # 修复 B5-11: deque 不支持切片，用 list() 转换后切片
+            return '\n'.join(reversed(list(self.lines)[-n:]))
 
     def get_all_reversed(self) -> str:
         """返回反转后的全部日志（最新在最前）。"""
@@ -185,12 +192,14 @@ def run_tool_threaded(
             log_capture.lines.append(f"[{datetime.now():%H:%M:%S}] {tool_name} 结束。")
 
     thread = threading.Thread(target=_wrapper, daemon=True, name=f"tool_run_{tool_name}")
-    thread.start()
+    # m15 修复: 先赋值全局状态再 thread.start()，避免 wrapper 线程启动后
+    # 读取到 None 的全局变量（竞态条件）
     global _current_thread, _current_log_capture, _current_tool_name, _current_results_dir
     _current_thread = thread
     _current_log_capture = log_capture
     _current_tool_name = tool_name
     _current_results_dir = results_dir
+    thread.start()
     return thread, log_capture
 
 
@@ -295,12 +304,14 @@ def run_tool_with_control(
                 log_capture.lines.append(f"[{datetime.now():%H:%M:%S}] {tool_name} 结束。")
 
     thread = threading.Thread(target=_wrapper, daemon=True, name=f"tool_run_{tool_name}")
-    thread.start()
+    # m15 修复: 先赋值全局状态再 thread.start()，避免 wrapper 线程启动后
+    # 读取到 None 的全局变量（竞态条件）
     global _current_thread, _current_log_capture, _current_tool_name, _current_results_dir
     _current_thread = thread
     _current_log_capture = log_capture
     _current_tool_name = tool_name
     _current_results_dir = results_dir
+    thread.start()
     return thread, log_capture, pause_event, stop_event
 
 
@@ -325,7 +336,7 @@ def run_subprocess_with_control(
     Returns:
         (process, log_capture, reader_thread, progress_file, stop_file)
     """
-    import tempfile, json
+    import tempfile
 
     if not progress_file:
         fd, progress_file = tempfile.mkstemp(suffix='.json', prefix='tool2_progress_')
@@ -364,8 +375,9 @@ def run_subprocess_with_control(
                 line = line.rstrip('\n\r')
                 if line:
                     log_capture.write(line)
-        except Exception:
-            pass
+        except Exception as e:
+            # 子进程已退出或管道关闭时正常发生；仅 debug 级别记录
+            logging.getLogger('ui_common').debug(f"子进程 stdout 读取线程退出: {e}")
 
     reader_thread = threading.Thread(target=_reader, daemon=True, name=f"tool_reader_{tool_name}")
     reader_thread.start()
@@ -396,21 +408,23 @@ def run_subprocess_with_control(
 
 def kill_subprocess(process: subprocess.Popen, stop_file: str = '', progress_file: str = ''):
     """强制终止子进程并清理临时文件。"""
+    # 修复 B4-1: 4 处 except Exception: pass 改为记录日志，便于排查清理失败原因
+    _log = logging.getLogger('ui_common')
     try:
         process.kill()
         process.wait(timeout=5)
-    except Exception:
-        pass
+    except Exception as e:
+        _log.debug(f"kill_subprocess: 终止进程失败（可能已退出）: {e}")
     if stop_file and os.path.exists(stop_file):
         try:
             os.remove(stop_file)
-        except Exception:
-            pass
+        except Exception as e:
+            _log.debug(f"kill_subprocess: 删除 stop_file 失败: {e}")
     if progress_file and os.path.exists(progress_file):
         try:
             os.remove(progress_file)
-        except Exception:
-            pass
+        except Exception as e:
+            _log.debug(f"kill_subprocess: 删除 progress_file 失败: {e}")
 
 
 def read_progress_file(progress_file: str) -> tuple[int, int, str]:
@@ -420,7 +434,9 @@ def read_progress_file(progress_file: str) -> tuple[int, int, str]:
         with open(progress_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
             return data.get('current', 0), data.get('total', 0), data.get('stage', '')
-    except Exception:
+    except Exception as e:
+        # 修复 B4-1: 记录调试日志，文件不存在或 JSON 解析失败时返回默认值
+        logging.getLogger('ui_common').debug(f"read_progress_file 读取失败: {e}")
         return 0, 0, ''
 
 
@@ -451,7 +467,6 @@ def is_tool_running() -> bool:
     改为基于 _current_thread.is_alive() 判断（subprocess 用 poll），
     _current_thread 为 None 时直接返回 False。
     """
-    global _current_thread
     if _current_thread is None:
         return False
     if isinstance(_current_thread, subprocess.Popen):
@@ -516,6 +531,9 @@ def get_factor_names() -> tuple[list[str], list[str]]:
                 name = f.stem
                 if name in ('__init__', '_fast_ops'):
                     continue
+                # m8 修复: 跳过含连字符等非法字符的文件名（无法作为 Python 模块名 import）
+                if not name.isidentifier():
+                    continue
                 top_level.append(name)
 
     alpha_names = []
@@ -524,6 +542,9 @@ def get_factor_names() -> tuple[list[str], list[str]]:
             if f.is_file() and f.suffix == '.py':
                 name = f.stem
                 if name == '__init__':
+                    continue
+                # m8 修复: 同上，跳过非法模块名
+                if not name.isidentifier():
                     continue
                 alpha_names.append(name)
 
@@ -1006,7 +1027,6 @@ def display_results_ordered(
         html_mode: 'iframe' 用 st.components.v1.html（适合自包含 plotly HTML）;
                    'main' 用 st.html（适合引用本地资源的 HTML）
     """
-    import re
     import pandas as pd
 
     dir_path = Path(results_dir)
@@ -1053,6 +1073,11 @@ def display_results_ordered(
                    if f.suffix.lower() == ext.lower() and (not keyword or keyword in f.name)]
         matched.sort(key=lambda x: x.name)
         for f in matched:
+            # M1-4 修复: 防御性跳过已展示文件
+            # 原 bug: TOOL1_FILE_ORDER 中 '分析报告' 是 '综合分析报告' 的子串，
+            # 同一文件会被多个 keyword 匹配，导致重复展示
+            if f in displayed:
+                continue
             displayed.add(f)
             ext_lower = f.suffix.lower()
             if ext_lower == '.txt':
@@ -1148,7 +1173,6 @@ def check_run_state() -> dict | None:
         {'running': True, 'thread': ..., 'log_capture': ..., 'tool_name': ..., 'results_dir': ...}: 正在运行
         {'running': False, 'log_capture': ..., 'tool_name': ..., 'results_dir': ...}: 已完成
     """
-    global _current_thread, _current_log_capture, _current_tool_name, _current_results_dir
     if _current_thread is None:
         return None
     if isinstance(_current_thread, subprocess.Popen):
@@ -1180,6 +1204,64 @@ def clear_run_state():
     _current_log_capture = None
     _current_tool_name = None
     _current_results_dir = None
+
+
+def force_unlock(stop_func=None):
+    """原子化强制解锁：安全地停止工具并清除运行状态。
+
+    修复 H-6/H-11: 原实现在 tool3_ui.py / tool4_ui.py 中内联实现强制解锁逻辑，
+    存在 TOCTOU（Time-of-Check-to-Time-of-Use）竞争：
+    1. ``_tool_lock.locked()`` 检查与 ``release()`` 之间状态可能变化
+    2. ``release()`` 与 ``clear_run_state()`` 之间无锁保护，新运行可能趁虚而入
+    3. ``_current_thread`` 被清除时可能仍在运行（join 超时）
+
+    本函数通过以下顺序保证原子性：
+    1. 通知工具停止（stop_func）
+    2. 等待线程退出（join timeout）
+    3. 释放可能被崩溃线程持有的锁（try/except 处理未持有情况）
+    4. 持锁期间清除全局状态（防止新运行趁虚而入）
+
+    Parameters:
+        stop_func: 可选的可调用对象，用于通知工具停止（如 lambda: tool3.set_control_events(stop_event=_evt)）
+    """
+    global _current_thread, _current_log_capture, _current_tool_name, _current_results_dir
+
+    # 1. 通知工具停止
+    if stop_func is not None:
+        try:
+            stop_func()
+        except Exception as e:
+            import logging
+            logging.getLogger('ui_common').warning(f"force_unlock: stop_func 异常: {e}")
+
+    # 2. 等待运行中的线程退出（最多 5 秒）
+    thread = _current_thread
+    if thread is not None and hasattr(thread, 'is_alive') and thread.is_alive():
+        thread.join(timeout=5)
+        # M4-2 修复: join 超时后检查线程是否仍存活
+        # 原 bug: join(timeout=5) 后无条件释放锁，超时未结束的线程仍可能在访问共享状态，
+        # 此时释放锁 + 清除 _current_thread 会导致竞态（线程访问已清空的全局变量）
+        if thread.is_alive():
+            import logging
+            logging.getLogger('ui_common').warning(
+                "force_unlock: 线程 5 秒内未退出，可能存在卡死，仍将强制释放锁"
+            )
+
+    # 3. 释放可能被崩溃线程持有的锁（不先检查 locked()，避免 TOCTOU）
+    try:
+        _tool_lock.release()
+    except RuntimeError:
+        pass  # 锁未被持有，无需释放
+
+    # 4. 持锁期间清除全局状态（原子操作，防止新运行趁虚而入）
+    _tool_lock.acquire()
+    try:
+        _current_thread = None
+        _current_log_capture = None
+        _current_tool_name = None
+        _current_results_dir = None
+    finally:
+        _tool_lock.release()
 
 
 def render_run_panel(

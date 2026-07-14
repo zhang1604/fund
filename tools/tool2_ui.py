@@ -3,9 +3,9 @@
 
 import sys
 import os
+import logging
 import subprocess
 import time as time_module
-from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +18,15 @@ matplotlib.use('Agg')
 import streamlit as st
 
 from tools import ui_common
+
+# 修复 B4-4: 添加模块 logger，替代静默 except Exception: pass
+# 修复 B5-8: 添加 handler 守卫，防止 Streamlit rerun 时重复添加 handler
+_logger = logging.getLogger('tool2_ui')
+if not _logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('[%(levelname)s] %(message)s'))
+    _logger.addHandler(_handler)
+_logger.setLevel(logging.INFO)
 
 MAX_LOG_LINES = 500
 LOG_DISPLAY_HEIGHT = 400
@@ -63,6 +72,10 @@ def main():
                         pause_event.set()
                     if process is not None and process.is_alive():
                         process.join(timeout=10)
+                        # M2-5 修复: join 超时后检查线程是否仍存活
+                        # 原 bug: 仅 join(timeout=10) 不检查结果，僵尸线程无告警
+                        if process.is_alive():
+                            _logger.warning("停止按钮按下后线程 10 秒内未退出，可能存在僵尸线程")
                 # 清理
                 ui_common.clear_run_state()
                 for key in ['tool2_stop_event', 'tool2_pause_event',
@@ -82,6 +95,9 @@ def main():
                         pause_event.set()
                     if process is not None and process.is_alive():
                         process.join(timeout=10)
+                        # M2-5 修复: join 超时后检查线程是否仍存活
+                        if process.is_alive():
+                            _logger.warning("重新开始按钮按下后线程 10 秒内未退出，可能存在僵尸线程")
                 ui_common.clear_run_state()
                 for key in ['tool2_stop_event', 'tool2_pause_event',
                             'tool2_progress_file', 'tool2_stop_file']:
@@ -125,13 +141,15 @@ def main():
             if progress_file and os.path.exists(progress_file):
                 try:
                     os.remove(progress_file)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 修复 B4-4 + M2-4: 提升至 warning（生产可见），便于发现权限/占用问题
+                    _logger.warning(f"清理 progress_file 失败: {e}")
             if stop_file and os.path.exists(stop_file):
                 try:
                     os.remove(stop_file)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 修复 B4-4 + M2-4: 提升至 warning（生产可见），便于发现权限/占用问题
+                    _logger.warning(f"清理 stop_file 失败: {e}")
             ui_common.clear_run_state()
             for key in ['tool2_stop_event', 'tool2_pause_event',
                         'tool2_progress_file', 'tool2_stop_file']:
@@ -224,8 +242,9 @@ def main():
                 ckpt = CheckpointManager(ckpt_path)
                 if ckpt.has_run_config():
                     saved_config = ckpt.get_run_config()
-            except Exception:
-                pass
+            except Exception as e:
+                # 修复 B4-4: 记录 checkpoint 加载失败日志
+                _logger.warning(f"加载历史 checkpoint 失败: {e}")
 
         # 如果存在历史参数，询问是否复用
         reuse_config = False

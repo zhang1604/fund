@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
 from program.step1_prepare_data import prepare_data
-from program.step2_calculate_factors import calc_factors, factor_calculation, pre_filter, post_filtering, daily_change
+from program.step2_calculate_factors import calc_factors, daily_change
 from program.step3_select_fund import load_from_hdf, calculate_capital_growth, optimize_fund_data_index, build_slim_fund_data
 from program.step4_simulate_performance import evaluate_strategy_detailed
 from program.utils.cache_kit import (
@@ -178,6 +178,9 @@ def _safe_remove_db(db_path, max_retries=3, delay=0.5):
     SQLAlchemy 连接池未完全释放）。此函数在删除失败时重试，每次重试前
     强制 gc.collect() 并等待。
 
+    m18 修复: 同时删除 SQLite sidecar 文件（.db-wal / .db-shm），
+    否则残留的 WAL/SHM 文件会导致下次加载 study 时状态不一致。
+
     Parameters:
         db_path: DB 文件路径
         max_retries: 最大重试次数
@@ -190,21 +193,46 @@ def _safe_remove_db(db_path, max_retries=3, delay=0.5):
     import time as _time
 
     if not os.path.exists(db_path):
+        # m18 修复: 即使主文件不存在，也清理可能残留的 sidecar 文件
+        for suffix in ('-wal', '-shm'):
+            sidecar = db_path + suffix
+            if os.path.exists(sidecar):
+                try:
+                    os.remove(sidecar)
+                except PermissionError:
+                    pass
         return
+
+    # m18 修复: 收集主文件和 sidecar 文件路径
+    targets = [db_path]
+    for suffix in ('-wal', '-shm'):
+        sidecar = db_path + suffix
+        if os.path.exists(sidecar):
+            targets.append(sidecar)
 
     last_err = None
     for attempt in range(max_retries):
-        try:
-            os.remove(db_path)
-            return
-        except PermissionError as e:
-            last_err = e
-            logger.debug(
-                f"删除 {db_path} 失败（尝试 {attempt + 1}/{max_retries}）: {e}"
-            )
-            # 强制 GC 释放残留 SQLite 连接，然后等待文件锁释放
-            gc.collect()
-            _time.sleep(delay)
+        remaining = []
+        for target in targets:
+            try:
+                os.remove(target)
+            except PermissionError as e:
+                last_err = e
+                remaining.append(target)
+            except FileNotFoundError:
+                pass  # 已删除，忽略
+
+        if not remaining:
+            return  # 全部删除成功
+
+        # 部分文件仍被锁，重试
+        targets = remaining
+        logger.debug(
+            f"删除 {db_path} 失败（尝试 {attempt + 1}/{max_retries}）: {last_err}"
+        )
+        # 强制 GC 释放残留 SQLite 连接，然后等待文件锁释放
+        gc.collect()
+        _time.sleep(delay)
 
     # 所有重试均失败
     logger.error(
@@ -246,6 +274,7 @@ def _scan_resume_candidates(output_dir, study_name='fund_rotation_bayesian'):
 
     # 扫描 .db 文件（含 bayesian_study.db 和任何其他 optuna 库）
     for db_path in glob.glob(os.path.join(output_dir, '*.db')):
+        study = None
         try:
             storage = f'sqlite:///{db_path}'
             study = optuna.load_study(study_name=study_name, storage=storage)
@@ -257,7 +286,9 @@ def _scan_resume_candidates(output_dir, study_name='fund_rotation_bayesian'):
             try:
                 if completed > 0:
                     best_value = float(study.best_value)
-            except Exception:
+            except Exception as e:
+                # 修复 B4-3: 记录日志，best_value 获取失败时设为 None
+                logger.debug(f"获取 study.best_value 失败（可能无完成 trial）: {e}")
                 best_value = None
 
             mtime = os.path.getmtime(db_path)
@@ -271,11 +302,18 @@ def _scan_resume_candidates(output_dir, study_name='fund_rotation_bayesian'):
                 'mtime_str': _time.strftime('%Y-%m-%d %H:%M:%S', _time.localtime(mtime)),
                 'size_kb': os.path.getsize(db_path) / 1024,
             })
-            # 关闭 storage 释放 SQLite 锁
-            _close_study_storage(study)
         except Exception as e:
             logger.debug(f"扫描 {db_path} 失败：{e}")
             continue
+        finally:
+            # M4-5 修复: _close_study_storage 必须在 finally 中执行
+            # 原 bug: _close_study_storage 在 try 块末尾，前面任何异常（如 best_value 获取）
+            # 会跳过关闭，导致 SQLite 锁泄漏
+            if study is not None:
+                try:
+                    _close_study_storage(study)
+                except Exception:
+                    pass
 
     # 按修改时间倒序（最新在前）
     candidates.sort(key=lambda x: x['mtime'], reverse=True)
@@ -380,7 +418,36 @@ SF_MODE = 'replace'          # 筛选因子模式
 PF_MODE = 'replace'          # 前置过滤因子模式
 POSTF_MODE = 'replace'       # 后置过滤因子模式
 
+# 因子组合数硬上限（B6-1: 抽常量，原为魔法数字 120）
+# 当 _build_{sf,pf,postf}_combinations 生成的组合数达到此值时，
+# 随机采样至该数量以保证覆盖均匀（固定种子 42 保证可复现）。
+MAX_FACTOR_COMBINATIONS = 120
+
 _SF_COMBINATIONS = None  # 缓存筛选因子组合，避免重复计算
+
+
+def _validate_param_range(param_range, factor_name, factor_type='sf'):
+    """验证 param_range 参数范围合法性（修复 B5-3）。
+
+    Parameters:
+        param_range: 参数范围 tuple/list，格式 (low, high[, step])
+        factor_name: 因子名（用于错误信息）
+        factor_type: 因子类型（用于错误信息）
+
+    Raises:
+        ValueError: param_range 长度 < 2 或 low >= high
+    """
+    if not hasattr(param_range, '__len__') or len(param_range) < 2:
+        raise ValueError(
+            f"{factor_type} 因子 {factor_name} 的 param_range 长度不足（至少需 (low, high)），"
+            f"实际为 {param_range}"
+        )
+    low, high = param_range[0], param_range[1]
+    if low >= high:
+        raise ValueError(
+            f"{factor_type} 因子 {factor_name} 的 param_range 下界 >= 上界：({low}, {high})，"
+            f"必须 low < high"
+        )
 
 
 def _is_sf_enabled(space):
@@ -402,6 +469,8 @@ def _get_sf_factor_infos():
             weight_range = space.get('weight_range', DEFAULT_SF_WEIGHT_RANGE)
         else:
             continue
+        # 修复 B5-3: 验证 param_range 合法性
+        _validate_param_range(param_range, factor_name, 'sf')
         infos.append((factor_name, param_range, ascending_choices, weight_range))
     return infos
 
@@ -416,7 +485,7 @@ def _build_sf_combinations():
       - 所有双因子组合
       - 所有三因子组合
 
-    组合总数上限为 120，超过时截断并打印警告。
+    组合总数上限为 MAX_FACTOR_COMBINATIONS（当前为 120），超过时随机采样并打印警告。
     """
     global _SF_COMBINATIONS
     if _SF_COMBINATIONS is not None:
@@ -438,16 +507,16 @@ def _build_sf_combinations():
             for combo in itertools_combinations(infos, k):
                 combos.append(combo)
 
-        if len(combos) >= 120:
+        if len(combos) >= MAX_FACTOR_COMBINATIONS:
             logger.warning(
                 f"筛选因子组合数已达 {len(combos)} 上限，"
-                f"随机采样至 120（当前 k={k}）"
+                f"随机采样至 {MAX_FACTOR_COMBINATIONS}（当前 k={k}）"
             )
             # P2-7: 原实现 combos[:120] 只取前 120 个，多因子组合时前 120 个
             # 集中在字典序靠前的因子上，覆盖严重不均。改为随机采样保证均匀覆盖。
             # 用固定种子保证同一配置下采样结果一致（可复现 + 不破坏断点续传一致性）。
             rng = np.random.default_rng(42)
-            indices = rng.choice(len(combos), size=120, replace=False)
+            indices = rng.choice(len(combos), size=MAX_FACTOR_COMBINATIONS, replace=False)
             combos = [combos[i] for i in sorted(indices)]
             break
 
@@ -488,6 +557,8 @@ def _get_unified_factor_infos(enabled_names):
             logger.warning(f"统一因子池中未找到因子 {factor_name}（角色启用列表配置错误，已跳过）")
             continue
         param_range = UNIFIED_FACTOR_SPACE[factor_name]
+        # 修复 B5-3: 验证 param_range 合法性
+        _validate_param_range(param_range, factor_name, 'unified')
         infos.append((factor_name, param_range))
     return infos
 
@@ -530,13 +601,13 @@ def _build_unified_sf_combinations():
         else:
             for combo in itertools_combinations(full_infos, k):
                 combos.append(combo)
-        if len(combos) >= 120:
+        if len(combos) >= MAX_FACTOR_COMBINATIONS:
             logger.warning(
                 f"统一模式筛选因子组合数已达 {len(combos)} 上限，"
-                f"随机采样至 120（当前 k={k}）"
+                f"随机采样至 {MAX_FACTOR_COMBINATIONS}（当前 k={k}）"
             )
             rng = np.random.default_rng(42)
-            indices = rng.choice(len(combos), size=120, replace=False)
+            indices = rng.choice(len(combos), size=MAX_FACTOR_COMBINATIONS, replace=False)
             combos = [combos[i] for i in sorted(indices)]
             break
 
@@ -588,13 +659,13 @@ def _build_unified_pf_combinations():
         else:
             for combo in itertools_combinations(full_infos, k):
                 combos.append(combo)
-        if len(combos) >= 120:
+        if len(combos) >= MAX_FACTOR_COMBINATIONS:
             logger.warning(
                 f"统一模式前置过滤因子组合数已达 {len(combos)} 上限，"
-                f"随机采样至 120（当前 k={k}）"
+                f"随机采样至 {MAX_FACTOR_COMBINATIONS}（当前 k={k}）"
             )
             rng = np.random.default_rng(42)
-            indices = rng.choice(len(combos), size=120, replace=False)
+            indices = rng.choice(len(combos), size=MAX_FACTOR_COMBINATIONS, replace=False)
             combos = [combos[i] for i in sorted(indices)]
             break
 
@@ -646,13 +717,13 @@ def _build_unified_postf_combinations():
         else:
             for combo in itertools_combinations(full_infos, k):
                 combos.append(combo)
-        if len(combos) >= 120:
+        if len(combos) >= MAX_FACTOR_COMBINATIONS:
             logger.warning(
                 f"统一模式后置过滤因子组合数已达 {len(combos)} 上限，"
-                f"随机采样至 120（当前 k={k}）"
+                f"随机采样至 {MAX_FACTOR_COMBINATIONS}（当前 k={k}）"
             )
             rng = np.random.default_rng(42)
-            indices = rng.choice(len(combos), size=120, replace=False)
+            indices = rng.choice(len(combos), size=MAX_FACTOR_COMBINATIONS, replace=False)
             combos = [combos[i] for i in sorted(indices)]
             break
 
@@ -946,13 +1017,14 @@ SCREENING_FACTOR_SPACE = {
     # 'ResidualVolatility': (10, 40, 5),
 
     # === Alpha101 系列 (Alphalens 因子) ===
-   'Alpha_001': (10, 61, 10),
-    'Alpha_002': (10, 61, 10),
-    'Alpha_003': (10, 61, 10),
-    'Alpha_004': (10, 61, 10),
-    'Alpha_005': (10, 61, 10),
-    'Alpha_006': (10, 61, 10),
-    'Alpha_007': (10, 61, 10),
+    # 修复 H-8: 统一为 dict 格式，避免 tuple/dict 类型混淆导致一致性检查误报
+   'Alpha_001': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_002': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_003': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_004': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_005': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_006': {'param_range': (10, 61, 10), 'enable': True},
+    'Alpha_007': {'param_range': (10, 61, 10), 'enable': True},
     # 'Alpha_008': (10, 61, 10),
     # 'Alpha_009': (10, 61, 10),
     # 'Alpha_010': (10, 61, 10),
@@ -1341,6 +1413,22 @@ class BayesianOptimizer:
         fund_data_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
         logger.info(f"正在加载基金数据: {fund_data_file}")
         self.fund_data = load_from_hdf(fund_data_file)
+        # 修复 B5-2: 空基金数据短路，防止后续贝叶斯优化产生无意义结果
+        if not self.fund_data:
+            logger.error(f"加载基金数据为空: {fund_data_file}，无法继续贝叶斯优化")
+            raise RuntimeError("基金数据为空，无法进行贝叶斯优化（load_from_hdf 返回 {}）")
+
+        # 修复 B5-4: 校验日期单调递增（在 optimize_fund_data_index 排序前检查原始数据），
+        # 防止反序数据隐式被排序后掩盖数据源问题
+        for _symbol, _df in self.fund_data.items():
+            if 'date' in _df.columns and len(_df) > 1:
+                _dates = pd.to_datetime(_df['date'])
+                if not _dates.is_monotonic_increasing:
+                    raise ValueError(
+                        f"基金 {_symbol} 的日期列非单调递增（可能存在反序数据），"
+                        f"请检查数据源排序。首日期={_dates.iloc[0]}, 末日期={_dates.iloc[-1]}"
+                    )
+
         # P1-1: 设置 DatetimeIndex，让回测调仓日过滤走 searchsorted 快路径（O(log n)）
         optimize_fund_data_index(self.fund_data)
         logger.info(f"成功加载 {len(self.fund_data)} 只基金的数据")
@@ -1493,6 +1581,9 @@ class BayesianOptimizer:
         fund_path = getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv')
         cache_dir = os.path.join(fund_path, 'cache')
         os.makedirs(cache_dir, exist_ok=True)
+        # 修复 B5-9: 校验贝叶斯缓存目录写权限
+        if not os.access(cache_dir, os.W_OK):
+            raise PermissionError(f"贝叶斯缓存目录无写权限: {cache_dir}")
         temp_hdf_path = os.path.join(cache_dir, 'fund_data_with_factors_bayesian.h5')
 
         # 与 calc_factors 保持一致：删除所有基于未来数据的派生列，防止未来函数泄漏
@@ -1518,8 +1609,10 @@ class BayesianOptimizer:
                 main_cache_path,
                 compute_config_fingerprint(_build_cache_fingerprint_config()),
             )
-        except Exception as e:
-            logger.error(f"保存预计算因子数据失败: {e}")
+        except Exception:
+            # M4-4 修复: 改用 logger.exception 记录完整堆栈
+            # 原 bug: logger.error(f"...: {e}") 仅记录异常消息，无 traceback，难定位
+            logger.exception("保存预计算因子数据失败")
 
     def _create_temp_config(self, trial_params):
         class TempConfig:
@@ -1529,7 +1622,9 @@ class BayesianOptimizer:
         tc.holding_period = trial_params.get('holding_period', self.base_config.holding_period)
         tc.max_holding_count = trial_params.get('max_holding_count', self.base_config.max_holding_count)
         tc.reallocate_funds = trial_params.get('reallocate_funds', self.base_config.reallocate_funds)
-        tc.offset_list = [trial_params.get('offset', self.base_config.offset_list[0] if self.base_config.offset_list else 0)]
+        # m26 修复: offset_list 使用 getattr 保护，避免 AttributeError
+        _base_offset_list = getattr(self.base_config, 'offset_list', [0])
+        tc.offset_list = [trial_params.get('offset', _base_offset_list[0] if _base_offset_list else 0)]
         tc.initial_usdt = getattr(self.base_config, 'initial_usdt', 10000)
         tc.spot_c_rate = getattr(self.base_config, 'spot_c_rate', 0.001)
 
@@ -1585,7 +1680,8 @@ class BayesianOptimizer:
             )
             eval_result = evaluation_results['evaluation']
 
-            if eval_result['max_drawdown'] != 0:
+            # m21 修复: 浮点数直接比较 != 0 不可靠，改用容差比较
+            if abs(eval_result['max_drawdown']) > 1e-10:
                 score = eval_result['annual_return'] / abs(eval_result['max_drawdown'])
             else:
                 score = eval_result['annual_return']
@@ -1844,7 +1940,7 @@ class BayesianOptimizer:
         if remaining > 0:
             print(f"  剩余:   {remaining} trials")
         else:
-            print(f"  状态:   已全部完成")
+            print("  状态:   已全部完成")
         print("=" * 80)
 
         options = []
@@ -1896,7 +1992,8 @@ class BayesianOptimizer:
         # 1) UI 模式：env 决策
         choice = os.environ.get('TOOL4_RESUME_CHOICE', '').strip()
         if choice:
-            if choice in ('new', '0', ''):
+            # m17 修复: choice 已通过 if choice: 过滤空字符串，'' 不可达，移除
+            if choice in ('new', '0'):
                 return 'new'
             # 数字索引
             if choice.isdigit():
@@ -1940,14 +2037,35 @@ class BayesianOptimizer:
         检查贝叶斯缓存与当前配置的一致性
 
         检查项：
+        0. source_mtime 校验（最重要）：贝叶斯缓存的 source（主缓存）是否已更新
         1. 基金数量是否一致
         2. 日期范围是否一致（与 config.backtest_time_config 对比）
         3. 所需因子列是否存在于缓存中
+
+        修复 C-5: 原实现只检查 1/2/3，遗漏 source_mtime 校验，导致主缓存更新后
+        续传仍加载旧贝叶斯缓存，违反"贝叶斯缓存必须跟随主缓存更新"的硬约束。
 
         Returns:
             bool: True = 需要重新预计算，False = 缓存可用
         """
         try:
+            # 修复 C-5: 0. 先做 source_mtime 校验（最重要）
+            # 贝叶斯缓存的 source 是主缓存 fund_data_with_factors.h5
+            # 若主缓存已更新（mtime 变大），贝叶斯缓存必须重算
+            # 修复 H-7: 补充 config_fingerprint 校验，搜索空间变化时触发重算
+            from program.utils.cache_kit import is_hdf_cache_stale, compute_config_fingerprint
+            main_cache_path = os.path.join(
+                getattr(self.base_config, 'fund_path', 'data/fund-in-candle-csv'),
+                'cache', 'fund_data_with_factors.h5'
+            )
+            if os.path.exists(main_cache_path):
+                current_fp = compute_config_fingerprint(_build_cache_fingerprint_config())
+                if is_hdf_cache_stale(bayesian_hdf_path, main_cache_path, config_fingerprint=current_fp):
+                    logger.warning(
+                        "[缓存检查] 贝叶斯缓存过期（source_mtime 或 config_fingerprint 变更），需重算"
+                    )
+                    return True
+
             # 加载缓存数据进行检查
             cached_data = load_from_hdf(bayesian_hdf_path)
             cache_fund_count = len(cached_data)
@@ -2020,7 +2138,7 @@ class BayesianOptimizer:
                     )
                     return True
 
-            logger.info(f"[缓存检查] 贝叶斯缓存一致性检查通过")
+            logger.info("[缓存检查] 贝叶斯缓存一致性检查通过")
             return False
 
         except Exception as e:
@@ -2046,6 +2164,21 @@ class BayesianOptimizer:
             backtest_result = trial.user_attrs.get('backtest_result', None)
             if backtest_result is None:
                 # 旧版 trial（user_attrs 中的数据在本次修复前保存）无法恢复回测指标
+                continue
+
+            # M4-1 修复: 用 .get() 安全取值，缺字段时跳过该 trial 而非 KeyError 中断整个恢复
+            # 原 bug: 直接 `backtest_result['cumulative_net_value']` 等索引，
+            # 旧版 trial 的 backtest_result 可能缺字段（如 score 是后来加的），
+            # KeyError 中断整个 _restore_trial_results，导致断点续传完全失效
+            required_keys = (
+                'cumulative_net_value', 'annual_return', 'max_drawdown',
+                'sharpe_ratio', 'win_rate', 'profit_loss_ratio', 'score',
+            )
+            missing = [k for k in required_keys if k not in backtest_result]
+            if missing:
+                logger.warning(
+                    f"Trial #{trial.number} 的 backtest_result 缺少字段 {missing}，跳过恢复"
+                )
                 continue
 
             result = {
@@ -2224,27 +2357,34 @@ class BayesianOptimizer:
         logger.info("=" * 80)
 
         # SQLite 持久化存储，支持断点续传（放在因子预计算之前）
-        db_path = os.path.join(OUTPUT_DIR, 'bayesian_study.db')
+        # 修复 B5-10: 规范化 db_path 为绝对路径，防止相对路径导致 study 定位失败
+        db_path = os.path.normpath(os.path.abspath(os.path.join(OUTPUT_DIR, 'bayesian_study.db')))
         storage = f'sqlite:///{db_path}'
 
         # === 启动时扫描断点续传文件（新增）===
         # 在加载固定路径 study 之前，先扫描 OUTPUT_DIR 下所有可用候选。
         # 如果用户指定了 TOOL4_RESUME_CHOICE（UI 模式下由 widget 写入），
         # 或命令行动作指定了 --resume-db，则使用该候选；否则弹窗让用户选择。
-        resume_choice = os.environ.get('TOOL4_RESUME_CHOICE', '').strip()
+        # C8 修复后: _prompt_resume_candidate 内部解析 TOOL4_RESUME_CHOICE，
+        # 所以这里不再需要单独读取 resume_choice 变量
         force_restart_env = os.environ.get('BAYESIAN_FORCE_RESTART', '') == '1'
         candidates = _scan_resume_candidates(OUTPUT_DIR)
 
         # 过滤掉与目标 db_path 重复的，避免重复处理
         candidates = [c for c in candidates if os.path.normpath(c['db_path']) != os.path.normpath(db_path)]
 
-        if candidates and not force_restart_env and not resume_choice:
+        # C8 修复: 移除 `not resume_choice` 条件
+        # 原 bug: UI 模式下 tool4_ui 设置 TOOL4_RESUME_CHOICE 环境变量后 resume_choice 非空，
+        # 导致 _prompt_resume_candidate 永远不被调用，用户选的候选 db_path 完全失效。
+        # _prompt_resume_candidate 内部会解析 TOOL4_RESUME_CHOICE 并返回对应候选 dict，
+        # 所以应在所有情况下都调用它（只要不是 force_restart 且有候选）。
+        if candidates and not force_restart_env:
             # 存在其他历史 study 候选，提示用户选择
             logger.info("\n" + "-" * 80)
             logger.info(f"检测到 {len(candidates)} 个历史断点续传文件（来自 {OUTPUT_DIR}）：")
             for i, c in enumerate(candidates, 1):
                 logger.info(f"  [{i}] {_format_candidate_info(c)}")
-            logger.info(f"  [0] 不使用历史缓存，从头开始新 study")
+            logger.info("  [0] 不使用历史缓存，从头开始新 study")
             logger.info("-" * 80)
 
             decision = self._prompt_resume_candidate(candidates)
@@ -2365,7 +2505,10 @@ class BayesianOptimizer:
         except _RestartStudy:
             resume_decision = 'restart'
         except Exception:
-            # 首次运行或其他错误：创建新 study
+            # C9 修复: 记录完整堆栈，避免历史 trials 静默丢失
+            # 原 bug: except Exception 无任何日志，_restore_trial_results KeyError 或
+            # load_study 数据库损坏时全部降级为 'new'，丢弃所有历史 trials 且无告警
+            logger.exception("加载历史 study 失败，将创建新 study（历史 trials 可能丢失）")
             resume_decision = 'new'
 
         # === 断点续传确认完成，开始因子预计算 ===
@@ -2384,7 +2527,7 @@ class BayesianOptimizer:
                     logger.warning("[断点续传] 贝叶斯缓存与当前配置不一致，需要重新预计算因子")
                     self._precalculate_factors()
                 else:
-                    logger.info(f"[断点续传] 检测到已有的贝叶斯缓存，跳过因子预计算")
+                    logger.info("[断点续传] 检测到已有的贝叶斯缓存，跳过因子预计算")
                     # 直接从缓存加载 fund_data 到内存
                     self.fund_data = load_from_hdf(bayesian_hdf_path)
                     # P1-1: 续传分支也需设置 DatetimeIndex，否则回测走 O(n) 慢路径
@@ -2441,14 +2584,49 @@ class BayesianOptimizer:
         # show_progress_bar: UI/非 TTY 模式下关闭 tqdm 进度条，避免 I/O 阻塞
         is_ui_or_non_tty = os.environ.get('TOOL_UI_MODE', '') == '1' or not sys.stdin.isatty()
         logger.info(f"开始贝叶斯优化迭代（n_trials={n_trials}, n_jobs={N_JOBS}）...")
+
+        # 修复 C-4: 接入 Optuna callback，每个 trial 完成后更新 _progress
+        # 原实现：BayesianProgress 类已定义 update() 方法，但整个优化流程从不调用，
+        # 导致 UI 进度条永远显示"正在准备数据..."，用户误以为卡死。
+        def _progress_callback(study, trial):
+            try:
+                completed = len([t for t in study.trials
+                                 if t.state == optuna.trial.TrialState.COMPLETE])
+                best = study.best_value if study.best_trial is not None else None
+                _progress.update(current=completed, total=n_trials, best_value=best)
+            except Exception:
+                pass  # 进度更新失败不应影响优化主流程
+
+        # 优化开始前先初始化进度
+        _progress.update(current=0, total=n_trials, best_value=None)
+
         study.optimize(self._objective, n_trials=n_trials, n_jobs=N_JOBS,
+                       callbacks=[_progress_callback],
                        show_progress_bar=not is_ui_or_non_tty, catch=(Exception,))
+
+        # 优化完成后更新进度为 100%
+        # C10 修复: study.best_trial 在无完成 trial 时抛 RuntimeError 而非返回 None
+        try:
+            best_val = study.best_value if study.best_trial is not None else None
+        except RuntimeError:
+            best_val = None
+        _progress.update(current=n_trials, total=n_trials, best_value=best_val)
 
         self.study = study
 
         logger.info("\n" + "=" * 80)
         logger.info("贝叶斯优化完成")
         logger.info("=" * 80)
+
+        # C10 修复: 检查是否有已完成的 trial，避免 study.best_value 在无完成 trial 时抛 RuntimeError
+        # 原 bug: 用户立即点"停止"或 stop_event 在第一个 trial 完成前终止时，
+        # study.best_value 抛 RuntimeError 导致 optimize() 异常退出
+        completed_trials = [t for t in study.trials
+                            if t.state == optuna.trial.TrialState.COMPLETE]
+        if not completed_trials:
+            logger.warning("无已完成的 trial，跳过最优结果输出")
+            return study
+
         logger.info(f"最优 Trial #{study.best_trial.number}")
         logger.info(f"最优 {OPTIMIZATION_TARGET}: {study.best_value:.4f}")
         logger.info("最优参数:")
@@ -2545,12 +2723,15 @@ class BayesianOptimizer:
         if not self.study:
             logger.info("没有优化结果，无法生成图表")
             return
+        # m25 修复: 检查 trial 数量，空 study 无法生成图表
+        if len(self.study.trials) == 0:
+            logger.info("没有完成的 trial，无法生成图表")
+            return
 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
 
         try:
-            import plotly
-
+            # optuna.visualization.* 内部依赖 plotly；缺失时其调用会抛异常被外层 except 捕获。
             fig_history = optuna.visualization.plot_optimization_history(self.study)
             history_path = os.path.join(OUTPUT_DIR, f'optuna_history_{timestamp}.html')
             fig_history.write_html(history_path)
@@ -2658,7 +2839,7 @@ def main():
     _save_run_config()
 
     optimizer = BayesianOptimizer(config)
-    study = optimizer.optimize()
+    optimizer.optimize()
     optimizer.save_results()
     optimizer.generate_optuna_plots()
 

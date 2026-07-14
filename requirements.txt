@@ -33,3 +33,7 @@ optuna>=3.0.0               # tool4: 贝叶斯超参优化
 
 # ---------- Streamlit UI (tools/ 下的 UI 脚本) ----------
 streamlit>=1.39.0           # tools/tool1_ui.py / tool2_ui.py / tool3_ui.py / tool4_ui.py
+
+# ---------- 测试 (tests/) ----------
+pytest>=9.0.0               # 测试框架（已预装 9.1.1）
+pytest-cov>=4.0.0           # 覆盖率报告

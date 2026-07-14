@@ -22,7 +22,6 @@ Checkpoint 管理器：tool2/tool3/tool4 共用的断点续传支持。
 
 import json
 import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -56,8 +55,11 @@ def _encode_key(key: Tuple) -> str:
     parts = []
     for item in key:
         s = str(item)
-        # 替换可能的分隔符冲突
-        s = s.replace(TASK_KEY_SEP, "/").replace("=", "_")
+        # M1-8 修复: 仅替换分隔符 '|'，原实现 `replace("=", "_")` 误把规则键中的
+        # '='（如 '>=:30'）替换为 '_'（变成 '_:30'），解码后无法还原，导致
+        # 含双字符操作符的规则键丢失。
+        # '=' 不与 TASK_KEY_SEP '|' 冲突，无需替换
+        s = s.replace(TASK_KEY_SEP, "/")
         parts.append(s)
     return TASK_KEY_SEP.join(parts)
 
@@ -201,8 +203,9 @@ class CheckpointManager:
             if tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 修复 B4-2: 记录清理失败日志，避免静默吞异常
+                    _logger.debug(f"清理临时 checkpoint 文件失败: {e}")
 
     def _read_meta(self) -> Dict[str, Any]:
         """仅读取 meta 字段（不返回 records 避免大对象复制）"""
@@ -212,7 +215,9 @@ class CheckpointManager:
             with open(self.checkpoint_path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
             return {k: v for k, v in raw.items() if k != "records"}
-        except Exception:
+        except Exception as e:
+            # 修复 B4-2: 记录日志，meta 读取失败时返回空字典
+            _logger.debug(f"读取 checkpoint meta 失败: {e}")
             return {}
 
     def flush(self, force: bool = False):
@@ -258,16 +263,65 @@ class CheckpointManager:
         """写入一条评估结果（立即落盘以防崩溃丢失）。"""
         from datetime import datetime
 
+        # M1-7 修复: metrics 序列化守卫，避免不可序列化对象（numpy 标量、
+        # 自定义类等）毒化整个 checkpoint。
+        # 原 bug: put 直接写入 _data 后调用 _save_atomic，json.dump 在遇到
+        # 不可序列化对象时抛 TypeError，整个 checkpoint 写入失败，但 _data
+        # 已被污染（下次 _save_atomic 仍会失败），导致后续所有 put 都失败。
+        safe_metrics = self._sanitize_metrics(metrics)
+
         encoded = _encode_key(key)
         record = {
             "score": score,
-            "metrics": metrics,
+            "metrics": safe_metrics,
             "saved_at": datetime.now().isoformat(timespec="seconds"),
         }
         with self._lock:
             self._data[encoded] = record
             self._dirty = True
             self._save_atomic()
+
+    @staticmethod
+    def _sanitize_metrics(metrics: Dict[str, Any]) -> Dict[str, Any]:
+        """将 metrics 中不可 JSON 序列化的值转换为原生类型。
+
+        - numpy 标量（np.float64/np.int64/np.bool_）→ Python 原生
+        - pandas Timestamp → ISO 字符串
+        - 其他无法转换的对象 → str() 字符串化
+        若整体仍不可序列化则返回空 dict（避免毒化 checkpoint），并记录 warning。
+        """
+        import json as _json
+        sanitized = {}
+        for k, v in metrics.items():
+            # numpy 标量
+            if hasattr(v, 'item') and not isinstance(v, (list, tuple, dict, str)):
+                try:
+                    sanitized[k] = v.item()
+                    continue
+                except Exception:
+                    pass
+            # pandas Timestamp
+            if hasattr(v, 'isoformat') and callable(getattr(v, 'isoformat', None)):
+                try:
+                    sanitized[k] = v.isoformat()
+                    continue
+                except Exception:
+                    pass
+            # 通用兜底：尝试 JSON 序列化
+            try:
+                _json.dumps(v)
+                sanitized[k] = v
+            except (TypeError, ValueError):
+                sanitized[k] = str(v)
+        # 最终校验
+        try:
+            _json.dumps(sanitized)
+            return sanitized
+        except (TypeError, ValueError) as e:
+            _logger.warning(
+                f"metrics 包含不可序列化的值，已丢弃以避免毒化 checkpoint: {e}"
+            )
+            return {}
 
     def keys(self):
         """返回所有已完成的 key（已解码为 tuple）"""

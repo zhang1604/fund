@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import List, Dict, Tuple, Optional
 import matplotlib.pyplot as plt
 import seaborn as sns
-from scipy import stats
 
 warnings.filterwarnings('ignore')
 
@@ -41,7 +40,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import config
-from program.step2_calculate_factors import calc_factors, load_from_hdf
+from program.step2_calculate_factors import calc_factors
 from program.step1_prepare_data import prepare_data
 
 
@@ -106,11 +105,19 @@ class FactorAnalyzer:
                         continue
             
             self.factor_data = data
+            # M1-3 修复: load_factor_data 成功后失效 _filtered_cache / _fr_cache
+            # 原 bug: 缓存仅以 use_pre_filter 为键，HDF 重载后旧缓存仍命中，导致脏数据
+            self._filtered_cache.clear()
+            self._fr_cache.clear()
             print(f"成功加载 {len(data)} 只基金的因子数据")
             return data
         except Exception:
             # P3: 改用 logger.exception 记录完整堆栈，避免静默失败
             logger.exception(f"加载因子数据失败: {data_path}")
+            # C2 修复: 显式置空 self.factor_data，避免 None 反复触发重载
+            # 原 bug: except 分支 return {} 但未赋值 self.factor_data，导致后续
+            # extract_factor_values 反复调用 load_factor_data（HDF I/O × N 因子）
+            self.factor_data = {}
             return {}
     
     @staticmethod
@@ -218,6 +225,11 @@ class FactorAnalyzer:
                     break
 
                 # 解析过滤规则
+                # M1-2 修复: filter_rule 缺 ':' 时 split 会抛 ValueError 中断整个基金循环
+                # 改为安全解析，缺冒号则跳过该规则并记录 warning
+                if ':' not in filter_rule:
+                    logger.warning(f"基金 {symbol} 因子 {factor_col} 的过滤规则 '{filter_rule}' 缺少 ':'，跳过该规则")
+                    continue
                 rule_type, rule_value = filter_rule.split(':', 1)
 
                 # 获取因子值
@@ -383,6 +395,21 @@ class FactorAnalyzer:
                 'IC_positive_ratio': 0, 'IC_abs_mean': 0,
             }
 
+        # 修复 H-9: 显式预检全 NaN 列，记录警告而非静默返回零值
+        # 原实现依赖 dropna 后 factor_df.empty 间接捕获，但无日志，难以排查
+        if factor_df[factor_col].isna().all():
+            logger.warning(f"因子 {factor_col} 全为 NaN，跳过 IC 计算")
+            return {
+                'IC_mean': 0, 'IC_std': 0, 'ICIR': 0,
+                'IC_positive_ratio': 0, 'IC_abs_mean': 0,
+            }
+        if factor_df['future_return'].isna().all():
+            logger.warning(f"future_return 全为 NaN（因子 {factor_col}），跳过 IC 计算")
+            return {
+                'IC_mean': 0, 'IC_std': 0, 'ICIR': 0,
+                'IC_positive_ratio': 0, 'IC_abs_mean': 0,
+            }
+
         # P1-7: 先 dropna 保证只用 factor 与 future_return 都非空的行，
         # 与原 pandas.Series.corr() 的 pairwise complete 语义一致。
         # 否则 transform('mean') 会因跳过 NaN 的行集不同而产生微小偏差。
@@ -418,10 +445,17 @@ class FactorAnalyzer:
             }
 
         ic_std = ic_series.std()
+        # M1-9 修复: 单日数据时 ic_series.std() 返回 NaN（pandas 默认 ddof=1），
+        # `NaN != 0` 为 True 会让 ICIR = mean/NaN = NaN，污染下游排名
+        # 改为同时检查 NaN
+        if pd.isna(ic_std) or ic_std == 0:
+            icir_value = 0
+        else:
+            icir_value = ic_series.mean() / ic_std
         ic_stats = {
             'IC_mean': ic_series.mean(),
-            'IC_std': ic_std,
-            'ICIR': ic_series.mean() / ic_std if ic_std != 0 else 0,
+            'IC_std': 0 if pd.isna(ic_std) else ic_std,
+            'ICIR': icir_value,
             'IC_positive_ratio': (ic_series > 0).mean(),
             'IC_abs_mean': ic_series.abs().mean(),
         }
@@ -551,6 +585,9 @@ class FactorAnalyzer:
         if method == 'equal_weight':
             # 等权重
             n_factors = len(factor_names)
+            # m11 修复: 空列表保护，避免 1.0/n_factors 除零
+            if n_factors == 0:
+                return weights
             for factor_name, factor_param in factor_names:
                 factor_col = f'{factor_name}_{factor_param}'
                 weights[factor_col] = 1.0 / n_factors
@@ -684,7 +721,8 @@ class FactorAnalyzer:
         monotonicity = 0
         for i in range(len(group_returns) - 1):
             monotonicity += 1 if group_returns[i] < group_returns[i + 1] else -1
-        monotonicity_score = monotonicity / (len(group_returns) - 1)
+        # M1-1 修复: 单分组（len=1）时除零；标准化到 [-1, 1]
+        monotonicity_score = monotonicity / (len(group_returns) - 1) if len(group_returns) > 1 else 0
         
         # 计算多空收益
         long_short_return = group_returns[-1] - group_returns[0]
@@ -990,7 +1028,14 @@ class FactorAnalyzer:
         
         # 分析每个因子
         for factor_name, factor_param in factor_configs:
-            result = self.analyze_single_factor(factor_name, factor_param, n_groups, use_pre_filter)
+            # m12 修复: 单因子异常不应中断整个循环
+            # 原 bug: analyze_single_factor 抛异常会中断 analyze_multiple_factors，
+            # 导致后续因子均未分析，综合报告缺失
+            try:
+                result = self.analyze_single_factor(factor_name, factor_param, n_groups, use_pre_filter)
+            except Exception:
+                logger.exception(f"分析因子 {factor_name}_{factor_param} 时异常，跳过该因子")
+                result = None
             if result:
                 results[f'{factor_name}_{factor_param}'] = result
                 factor_names.append((factor_name, factor_param))
@@ -1163,7 +1208,14 @@ class FactorAnalyzer:
         for _, row in comparison_df.iterrows():
             factor_key = row['因子']
             report_path = single_results[factor_key]['report_path']
-            
+            # m16 修复: HTML 内嵌的 Windows 反斜杠路径在浏览器中无法点击
+            # 改用 file:/// 协议 + 正斜杠
+            import pathlib
+            try:
+                report_uri = pathlib.Path(report_path).resolve().as_uri()
+            except Exception:
+                report_uri = report_path
+
             html_content += f"""
             <tr>
                 <td>{factor_key}</td>
@@ -1171,7 +1223,7 @@ class FactorAnalyzer:
                 <td class="{'positive' if row['ICIR'] > 0 else 'negative'}">{row['ICIR']:.4f}</td>
                 <td>{row['IC正占比']:.2%}</td>
                 <td class="{'positive' if row['多空收益'] > 0 else 'negative'}">{row['多空收益']:.2%}</td>
-                <td><a href="{report_path}" class="factor-link" target="_blank">查看</a></td>
+                <td><a href="{report_uri}" class="factor-link" target="_blank">查看</a></td>
             </tr>
 """
         
@@ -1274,10 +1326,8 @@ def run_factor_analysis(use_pre_filter: bool = True, skip_factor_calculation: bo
 
     factor_configs = []
     for factor_name, sort_order, factor_param, weight in config.screening_factors:
-        if isinstance(factor_param, tuple):
-            factor_configs.append((factor_name, factor_param))
-        else:
-            factor_configs.append((factor_name, factor_param))
+        # m2 修复: if/else 两分支代码完全相同，移除冗余条件判断
+        factor_configs.append((factor_name, factor_param))
 
     print(f"\n从 config.py 加载了 {len(factor_configs)} 个因子配置")
     print("因子分析模式：每个因子独立分析")

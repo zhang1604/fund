@@ -10,7 +10,6 @@ import os
 import sys
 import time as time_module
 import threading
-from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -111,19 +110,25 @@ def main():
                 st.rerun()
         with col2:
             if st.button("⏹️ 结束运行", key="stop_tool4"):
-                if stop_event is not None:
-                    stop_event.set()
-                if pause_event is not None:
-                    pause_event.set()  # 唤醒可能暂停的线程
-                ui_common.clear_run_state()
+                # C11 修复: 使用 force_unlock 替代直接 clear_run_state
+                # 原 bug: stop_event.set() 后立即 clear_run_state()，未 thread.join，
+                # 旧线程仍在持有 _tool_lock 并可能写入 HDF/CSV，新线程启动后 _tool_lock.acquire() 永久卡死
+                def _stop_tool4():
+                    if stop_event is not None:
+                        stop_event.set()
+                    if pause_event is not None:
+                        pause_event.set()  # 唤醒可能暂停的线程
+                ui_common.force_unlock(stop_func=_stop_tool4)
                 st.rerun()
         with col3:
             if st.button("🔄 重新开始", key="restart_tool4"):
-                if stop_event is not None:
-                    stop_event.set()
-                if pause_event is not None:
-                    pause_event.set()
-                ui_common.clear_run_state()
+                # C11 修复: 同上，使用 force_unlock 确保 thread.join
+                def _stop_tool4_restart():
+                    if stop_event is not None:
+                        stop_event.set()
+                    if pause_event is not None:
+                        pause_event.set()
+                ui_common.force_unlock(stop_func=_stop_tool4_restart)
                 st.rerun()
 
         # 进度条
@@ -179,19 +184,12 @@ def main():
     if ui_common.is_tool_running():
         st.error("⛔ 另一个工具正在运行中，请等待其完成。")
         if st.button("🔓 强制解锁（上次运行异常退出时使用）", key="force_unlock_t4"):
-            # 修复 P0-5: 先通知 tool4 停止并等待线程退出，再释放锁
-            # 避免线程仍在跑时释放锁，导致下一个工具并发污染 HDF 缓存
-            _evt = threading.Event()
-            _evt.set()
-            tool4.set_control_events(stop_event=_evt)
-            _st = ui_common.check_run_state()
-            if _st is not None and _st.get('running'):
-                _th = _st.get('thread')
-                if _th is not None and _th.is_alive():
-                    _th.join(timeout=5)
-            if ui_common._tool_lock.locked():
-                ui_common._tool_lock.release()
-            ui_common.clear_run_state()
+            # 修复 H-6/H-11: 使用原子化 force_unlock 替代内联 TOCTOU 竞争逻辑
+            def _stop_tool4():
+                _evt = threading.Event()
+                _evt.set()
+                tool4.set_control_events(stop_event=_evt)
+            ui_common.force_unlock(stop_func=_stop_tool4)
             st.rerun()
         st.stop()
 
@@ -216,8 +214,10 @@ def main():
             ckpt = CheckpointManager(ckpt_path)
             if ckpt.has_run_config():
                 saved_config = ckpt.get_run_config()
-        except Exception:
-            pass
+        except Exception as e:
+            # checkpoint 损坏或格式不兼容时回退到默认配置
+            import logging
+            logging.getLogger('fund_rotation').warning(f"加载历史运行参数失败，使用默认配置: {e}")
 
     # 如果存在历史参数，询问是否复用
     reuse_config = False
@@ -728,13 +728,9 @@ def main():
     # 仅在 results_dir 变化或 widget 交互后重新扫描（避免每次 rerun 都重扫）
     scan_key = f'tool4_scan_{output_name}'
     if scan_key not in st.session_state:
-        # 提前临时切换 OUTPUT_DIR 扫描当前 results_dir
-        _old_out = tool4.OUTPUT_DIR
-        tool4.OUTPUT_DIR = results_dir
-        try:
-            st.session_state[scan_key] = tool4._scan_resume_candidates(results_dir)
-        finally:
-            tool4.OUTPUT_DIR = _old_out
+        # m27 修复: _scan_resume_candidates 已接收 results_dir 参数，
+        # 无需临时切换全局 OUTPUT_DIR（原代码为 dead code，且非线程安全）
+        st.session_state[scan_key] = tool4._scan_resume_candidates(results_dir)
 
     candidates = st.session_state[scan_key]
     resume_choice = 'new'  # 默认值

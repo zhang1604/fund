@@ -1,12 +1,14 @@
-"""
-回测性能模拟和策略评估模块
+# -*- coding: utf-8 -*-
+"""回测结果 Excel 报表生成模块
+
+将回测的资金曲线、持仓记录、收益统计导出为 Excel 文件，
+供 step3_select_fund 与各 tool 的结果输出调用。
 """
 
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Arial Unicode MS', 'DejaVu Sans']

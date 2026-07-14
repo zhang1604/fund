@@ -124,8 +124,13 @@ fund-rotation/
 └── tools/                       # 离线分析工具
     ├── tool1_factor_analysis.py #   因子有效性检验 (IC / ICIR)
     ├── tool2_factors_search.py  #   因子参数网格搜索
-    ├── tool3_param_optimizer.py #   持仓参数迭代搜索
-    └── tool4_bayesian_optimizer.py # 贝叶斯超参优化 (Optuna)
+    ├── tool3_param_optimizer.py  #   持仓参数迭代搜索
+    ├── tool4_bayesian_optimizer.py # 贝叶斯超参优化 (Optuna)
+    ├── cache_guard.py           #   主缓存备份-恢复守护 (B6-12/13)
+    └── checkpoint_manager.py    #   断点续传 checkpoint 管理 (H-4)
+
+tests/                          # 单元测试 (pytest)
+└── unit/                       #   B0-B6 修复的回归测试
 ```
 
 ## 因子开发
@@ -195,6 +200,32 @@ data/
 | `tools/tool2_factors_search.py` | 单因子参数网格搜索 | - |
 | `tools/tool3_param_optimizer.py` | 持仓参数迭代搜索 | - |
 | `tools/tool4_bayesian_optimizer.py` | 贝叶斯超参优化 + 可视化 | optuna, plotly |
+| `tools/cache_guard.py` | 主缓存备份-恢复守护（tool2/3 共享） | - |
+| `tools/checkpoint_manager.py` | tool2/3/4 断点续传 checkpoint 管理 | - |
+
+## 测试
+
+项目含 112 项单元测试，覆盖 P0-P3 全部修复（B0 基础设施 → B6 风格/可维护性）：
+
+```bash
+# 运行全部测试
+.venv\Scripts\python.exe -m pytest tests/ -v --tb=short -W ignore::Warning
+
+# 静态检查（无未使用 import / 死代码）
+.venv\Scripts\python.exe -m pyflakes tools/ program/
+```
+
+测试组织：
+
+| 文件 | 覆盖批次 | 重点 |
+|---|---|---|
+| `tests/unit/test_b0_infrastructure.py` | B0 | pytest 基础设施 / fixtures |
+| `tests/unit/test_b1_critical.py` | B1 | C-1~C-5 Critical 数据正确性 |
+| `tests/unit/test_b2_reproducibility.py` | B2 | H-1~H-5 可复现性 + CheckpointManager |
+| `tests/unit/test_b3_ui_cache.py` | B3 | H-6~H-11 UI / 缓存一致性 |
+| `tests/unit/test_b4_error_handling.py` | B4 | Medium 错误处理 / 日志 |
+| `tests/unit/test_b5_boundary.py` | B5 | Medium 边界 / 资源 / 并发 |
+| `tests/unit/test_b6_cache_guard.py` | B6 | cache_guard 公共模块 + pyflakes 清洁度 |
 
 ## 许可
 

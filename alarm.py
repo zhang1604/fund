@@ -37,9 +37,9 @@ TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 CONFIG_FILES = [
     'strategy.Alpha_076_ER_BreakoutPct',
     'strategy.Alpha_074_ER_RSI_QuoteVolumeVar',
-    'strategy.TMV_ER_KDJJ_多头止盈',
+    # 'strategy.TMV_ER_KDJJ_多头止盈',
     'strategy.SVWapBias_CciBiasDiff_ATR',
-    'strategy.ATR_AO_NATR_Pct',
+    # 'strategy.ATR_AO_NATR_Pct',
 ]
 
 def get_all_config_files():
@@ -104,7 +104,7 @@ def run_alarm(config_module, config_name):
             capital_growth = selection_results["capital_growth"]
             holdings_df = selection_results.get("holdings", None)
 
-            print(f"成功获取资金曲线和持仓数据")
+            print("成功获取资金曲线和持仓数据")
             if holdings_df is not None and not holdings_df.empty:
                 latest_date = holdings_df['date'].max()
                 latest_holdings = holdings_df[holdings_df['date'] == latest_date]
@@ -114,8 +114,6 @@ def run_alarm(config_module, config_name):
                     print(f"持仓基金数量: {len(latest_holdings)}")
                     for _, row in latest_holdings.iterrows():
                         print(f"  {row['fund_code']} - {row['fund_name']}")
-
-            last_rebalance_date = selection_results.get('last_rebalance_date', None)
 
             print('\n步骤5: 发送通知...')
             notifier.send_alarm_notification(
@@ -141,6 +139,284 @@ def run_alarm(config_module, config_name):
         import traceback
         traceback.print_exc()
         return False
+
+def _extract_strategy_summary(strategy_result, config_name, config_module, capital_growth, holdings_df, selection_results):
+    """
+    从单个策略的执行结果中抽取汇总字段，写入 strategy_result 字典。
+
+    抽取字段（简洁版：每策略 3 个信息 + 1 个策略名）：
+    - short_name: 策略简称（去掉 strategy. 前缀）
+    - latest_rebalance_date: 最近一次调仓日期
+    - next_rebalance_in: 距下次调仓天数（持仓周期内 current_period_days / total_period_days）
+    - holdings_funds: 持仓基金列表 [(code, name), ...]
+    - total_return_pct: 累计收益率（百分比）
+    """
+    strategy_result['config_name'] = config_name
+    strategy_result['short_name'] = config_name.replace('strategy.', '')
+
+    # 最近调仓日期
+    last_rebalance = selection_results.get('last_rebalance_date') if selection_results else None
+    strategy_result['latest_rebalance_date'] = last_rebalance
+
+    # 累计收益率 + 距下次调仓天数（从资金曲线末行读取）
+    if capital_growth is not None and not capital_growth.empty and 'capital' in capital_growth.columns:
+        latest_cap = float(capital_growth['capital'].iloc[-1])
+        first_cap = float(capital_growth['capital'].iloc[0])
+        strategy_result['total_return_pct'] = (
+            (latest_cap / first_cap - 1.0) * 100.0 if first_cap > 0 else 0.0
+        )
+        # 距下次调仓天数 = total_period_days - current_period_days
+        # current_period_days 是从最近一次调仓起已持仓天数
+        if 'total_period_days' in capital_growth.columns and 'current_period_days' in capital_growth.columns:
+            total_pd = int(capital_growth['total_period_days'].iloc[-1])
+            cur_pd = int(capital_growth['current_period_days'].iloc[-1])
+            remaining = max(total_pd - cur_pd, 0)
+            strategy_result['next_rebalance_in'] = remaining
+            strategy_result['holding_period'] = total_pd
+        else:
+            strategy_result['next_rebalance_in'] = None
+            strategy_result['holding_period'] = None
+
+    # 持仓信息（简化为代码列表，截断过长）
+    if holdings_df is not None and not holdings_df.empty:
+        try:
+            latest_date = holdings_df['date'].max()
+            latest_holdings = holdings_df[holdings_df['date'] == latest_date]
+            latest_holdings = latest_holdings[latest_holdings['fund_code'].astype(str) != '']
+            holdings_list = []
+            for _, row in latest_holdings.iterrows():
+                code = str(row.get('fund_code', ''))
+                if code:
+                    holdings_list.append(code)
+            strategy_result['holdings_funds'] = holdings_list
+        except Exception:
+            strategy_result['holdings_funds'] = []
+
+
+def _make_progress_bar(current, total, width=12):
+    """
+    生成 Unicode 进度条字符串。
+
+    Parameters:
+        current: 当前进度（>=0）
+        total: 总进度（>0）
+        width: 进度条字符宽度，默认 12
+
+    Returns:
+        str: 进度条字符串（filled 部分 + empty 部分 + 数字 + 百分比）
+    """
+    if total is None or total <= 0:
+        total = 1
+    cur = max(0, min(int(current or 0), int(total)))
+    pct = cur / total
+    filled = round(pct * width)
+    empty = width - filled
+    return f"{'▓' * filled}{'░' * empty} {cur}/{int(total)} ({pct*100:.0f}%)"
+
+
+def build_summary_markdown(summary_results, run_time=None):
+    """
+    把所有策略的执行结果汇总为一条简洁的 Markdown 消息（每信息单独一行）。
+
+    格式（每策略 4 行）：
+        ## 基金轮动汇总 (2026-07-14 16:30) · 成功 2 / 失败 1 / 共 3
+        ✅ **Alpha_076_ER_BreakoutPct**
+           ⏰ 距下次调仓: 6天
+           📊 持仓进度: ▓▓▓▓▓▓▓▓░░░░░░ 8/14 (57%)
+           📈 累计收益: +23.46%
+        ✅ **TMV_ER_KDJJ_多头止盈**
+           ...
+
+    Parameters:
+        summary_results: list of dict
+        run_time: datetime.datetime
+
+    Returns:
+        str: Markdown 文本
+    """
+    if run_time is None:
+        run_time = datetime.now()
+
+    success_count = sum(
+        1 for r in summary_results
+        if r.get('total_return_pct') is not None or r.get('holdings_funds')
+    )
+    failed_count = sum(1 for r in summary_results if r.get('error'))
+    total_count = len(summary_results)
+
+    lines = []
+    lines.append(
+        f"## 基金轮动汇总 ({run_time.strftime('%Y-%m-%d %H:%M')}) "
+        f"· 成功 {success_count} / 失败 {failed_count} / 共 {total_count}"
+    )
+    lines.append("")
+
+    if not summary_results:
+        lines.append("_本次未执行任何策略_")
+        return "\n".join(lines)
+
+    for r in summary_results:
+        short = r.get('short_name') or r.get('config_name', '?')
+        if r.get('error'):
+            lines.append(f"❌ **{short}** · 失败: {r['error']}")
+            lines.append("")
+            continue
+
+        # 1) 标题
+        lines.append(f"✅ **{short}**")
+
+        # 2) 距下次调仓
+        nri = r.get('next_rebalance_in')
+        if nri is not None:
+            lines.append(f"   ⏰ 距下次调仓: {nri}天")
+        else:
+            lines.append("   ⏰ 距下次调仓: N/A")
+
+        # 3) 持仓进度（进度条 + 持仓基金）
+        nri = r.get('next_rebalance_in') or 0
+        period = r.get('holding_period')
+        if period:
+            cur_days = max(int(period) - int(nri), 0)
+            bar = _make_progress_bar(cur_days, int(period))
+        else:
+            bar = _make_progress_bar(0, 1)
+        holdings = r.get('holdings_funds') or []
+        if holdings:
+            shown = holdings[:6]
+            code_str = ','.join(shown)
+            if len(holdings) > 6:
+                code_str += f' ...+{len(holdings) - 6}'
+        else:
+            code_str = '空仓'
+        lines.append(f"   📊 持仓进度: `{bar}`  {code_str}")
+
+        # 4) 累计收益
+        ret_pct = r.get('total_return_pct')
+        if ret_pct is not None:
+            sign = '+' if ret_pct >= 0 else ''
+            ret_str = f"{sign}{ret_pct:.2f}%"
+        else:
+            ret_str = 'N/A'
+        lines.append(f"   📈 累计收益: {ret_str}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def send_summary_notification(summary_results, fallback_webhook='', run_time=None):
+    """
+    把所有策略的执行结果汇总为一条 Markdown 消息，发送到企业微信。
+
+    webhook 优先级（避免在多策略下 webhook 为空时无法发送）：
+    1. 函数参数 fallback_webhook（通常是第一个策略的 webhook）
+    2. config.notification_config['webhook_url']（全局配置）
+    3. WECHAT_WEBHOOK_URL 环境变量
+
+    Parameters:
+        summary_results: list of dict，每项由 _extract_strategy_summary 填充
+        fallback_webhook: 备用 webhook URL
+        run_time: datetime.datetime，汇总时间
+
+    Returns:
+        bool: 是否成功发送
+    """
+    # webhook 解析顺序：参数 > config > 环境变量
+    webhook = fallback_webhook or ''
+    if not webhook:
+        try:
+            webhook = config.notification_config.get('webhook_url', '')
+        except Exception:
+            webhook = ''
+    if not webhook:
+        webhook = os.environ.get('WECHAT_WEBHOOK_URL', '')
+
+    markdown = build_summary_markdown(summary_results, run_time=run_time)
+
+    print("=" * 60)
+    print("汇总通知 Markdown 预览:")
+    print("=" * 60)
+    print(markdown)
+    print("=" * 60)
+
+    if not webhook:
+        print("⚠️ 未配置 WECHAT_WEBHOOK_URL，汇总通知仅打印到控制台，未发送")
+        return False
+
+    notifier = WeChatNotifier(webhook)
+    ok = notifier.send_markdown_message(markdown)
+    if ok:
+        print("✅ 汇总通知发送成功")
+    else:
+        print("❌ 汇总通知发送失败")
+    return ok
+
+
+def send_test_summary(webhook=None, send_real=True):
+    """
+    发送一条测试用的汇总通知，用于验证 Markdown 排版和 webhook 联通性。
+
+    不会真的运行任何策略，构造一个假数据示例消息。
+    如果 send_real=False 则只打印 Markdown 不发送（用于离线预览）。
+
+    Parameters:
+        webhook: 自定义 webhook URL（默认从 config / env 读取）
+        send_real: True 真的发送，False 仅打印
+
+    Returns:
+        tuple: (markdown_text, send_ok)
+    """
+    fake_results = [
+        {
+            'config_name': 'strategy.Alpha_076_ER_BreakoutPct',
+            'short_name': 'Alpha_076_ER_BreakoutPct',
+            'error': None,
+            'latest_rebalance_date': '2026-07-12',
+            'next_rebalance_in': 8,
+            'holding_period': 14,
+            'holdings_funds': ['159919', '510500', '512100'],
+            'total_return_pct': 23.46,
+        },
+        {
+            'config_name': 'strategy.TMV_ER_KDJJ_多头止盈',
+            'short_name': 'TMV_ER_KDJJ_多头止盈',
+            'error': None,
+            'latest_rebalance_date': '2026-07-12',
+            'next_rebalance_in': 5,
+            'holding_period': 14,
+            'holdings_funds': ['512880', '159995'],
+            'total_return_pct': -1.23,
+        },
+        {
+            'config_name': 'strategy.ATR_AO_NATR_Pct',
+            'short_name': 'ATR_AO_NATR_Pct',
+            'error': 'calc_factors 返回空数据',
+            'holdings_funds': [],
+        },
+    ]
+
+    markdown = build_summary_markdown(fake_results, run_time=datetime.now())
+    print("=" * 60)
+    print("测试汇总通知 Markdown:")
+    print("=" * 60)
+    print(markdown)
+    print("=" * 60)
+
+    if not send_real:
+        return markdown, False
+
+    target_webhook = webhook or config.notification_config.get('webhook_url', '') or os.environ.get('WECHAT_WEBHOOK_URL', '')
+    if not target_webhook:
+        print("⚠️ 未配置 webhook，测试通知仅打印，未发送")
+        return markdown, False
+
+    notifier = WeChatNotifier(target_webhook)
+    ok = notifier.send_markdown_message(markdown)
+    if ok:
+        print("✅ 测试汇总通知发送成功")
+    else:
+        print("❌ 测试汇总通知发送失败")
+    return markdown, ok
+
 
 def run_all_alarms():
     """
@@ -181,10 +457,25 @@ def run_all_alarms():
     set_test_mode()
     get_fund_in_data_main()
 
+    # 汇总所有策略的执行结果，循环结束后统一发送汇总通知
+    summary_results = []
+
     for i, (config_name, config_module) in enumerate(all_config_modules):
         print(f"\n{'=' * 60}")
         print(f"处理策略 {i+1}/{len(all_config_modules)}: {config_name}")
         print(f"{'=' * 60}")
+
+        strategy_result = {
+            'config_name': config_name,
+            'success': False,
+            'error': None,
+            'latest_rebalance_date': None,
+            'latest_capital': None,
+            'initial_capital': None,
+            'total_return_pct': None,
+            'holdings_count': 0,
+            'holdings_funds': [],
+        }
 
         try:
             webhook_url = config_module.notification_config.get('webhook_url', '')
@@ -197,6 +488,8 @@ def run_all_alarms():
             fund_data = calc_factors(config_module, fund_data=fund_data)
             if not fund_data:
                 print("❌ calc_factors 返回空数据，跳过此策略")
+                strategy_result['error'] = 'calc_factors 返回空数据'
+                summary_results.append(strategy_result)
                 continue
 
             print("步骤4: 选基并计算资金曲线...")
@@ -206,7 +499,13 @@ def run_all_alarms():
                 capital_growth = selection_results["capital_growth"]
                 holdings_df = selection_results.get("holdings", None)
 
-                print(f"成功获取资金曲线和持仓数据")
+                # 提取汇总信息
+                _extract_strategy_summary(
+                    strategy_result, config_name, config_module,
+                    capital_growth, holdings_df, selection_results
+                )
+
+                print("成功获取资金曲线和持仓数据")
                 if holdings_df is not None and not holdings_df.empty:
                     latest_date = holdings_df['date'].max()
                     latest_holdings = holdings_df[holdings_df['date'] == latest_date]
@@ -226,17 +525,39 @@ def run_all_alarms():
                     fund_data=fund_data,
                 )
                 print("通知发送完成")
+                strategy_result['success'] = True
             else:
                 print("未能获取资金曲线数据，跳过通知")
+                strategy_result['error'] = '未能获取资金曲线数据'
 
         except Exception as e:
             print(f"\n处理配置 {config_name} 时发生错误: {str(e)}")
             import traceback
             traceback.print_exc()
+            strategy_result['error'] = str(e)
 
-        if i < len(config_files) - 1:
+        summary_results.append(strategy_result)
+
+        if i < len(all_config_modules) - 1:
             print("\n等待5秒后处理下一个策略...")
             time_module.sleep(5)
+
+    # 全部策略处理完毕后，发送汇总通知
+    print("\n" + "=" * 80)
+    print("发送汇总通知到企业微信...")
+    print("=" * 80)
+    try:
+        # 优先使用第一个策略的 webhook（与原行为一致）；
+        # 失败时回退到环境变量 / config 中配置的 webhook
+        fallback_webhook = (
+            all_config_modules[0][1].notification_config.get('webhook_url', '')
+            if all_config_modules else ''
+        )
+        send_summary_notification(summary_results, fallback_webhook=fallback_webhook)
+    except Exception as e:
+        print(f"发送汇总通知失败: {e}")
+        import traceback
+        traceback.print_exc()
 
     print("\n" + "=" * 80)
     print("Alarm 通知流程完成")
@@ -256,7 +577,7 @@ def schedule_task():
     print("- 程序将持续运行，按 Ctrl+C 停止")
     print("=" * 60)
 
-    schedule.every().day.at("08:20").do(run_all_alarms)
+    schedule.every().day.at("08:20", "Asia/Shanghai").do(run_all_alarms)
 
     run_all_alarms()
 
@@ -269,7 +590,13 @@ def schedule_task():
         print("基金轮动系统 - Alarm 定时任务已停止")
         print("=" * 60)
     except Exception as e:
-        print(f"\n定时任务发生错误: {str(e)}")
+        # C13 修复: 调度循环异常后不应退出，否则所有定时任务永久停止
+        # 原 bug: except 后 fall-through 退出 while 循环，生产环境将导致后续所有定时任务永久停止
+        import logging
+        logging.getLogger('alarm').exception(f"调度循环异常，将在 60 秒后恢复运行: {e}")
+        time_module.sleep(60)
+        # 递归重启调度循环（而非 fall-through 退出）
+        schedule_task()
 
 warnings.filterwarnings('ignore')
 

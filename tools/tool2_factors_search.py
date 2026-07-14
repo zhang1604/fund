@@ -5,17 +5,14 @@
 """
 
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 import os
 import sys
 import json
 import logging
 import importlib
-import shutil
 import time
 from datetime import datetime
-from tqdm import tqdm
 import warnings
 import copy
 from pathlib import Path
@@ -28,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
 from program.step1_prepare_data import prepare_data
-from program.step2_calculate_factors import load_from_hdf, calc_factors
+from program.step2_calculate_factors import calc_factors
 from program.step4_simulate_performance import evaluate_strategy_detailed
 from program.utils.capital_growth import calculate_capital_growth, optimize_fund_data_index, build_slim_fund_data
 
@@ -79,7 +76,14 @@ def _compute_factor_incremental(fund_data, factor_name, factor_param):
     Returns:
     str: 新增的因子列名（用于后续清理）
     """
-    factor_col_name = f'{factor_name}_{factor_param}'
+    # M2-2 修复: factor_param 为 None/0 时回退到 factor_name，与 capital_growth 保持一致
+    # 原 bug: 始终用 f'{factor_name}_{factor_param}'，导致列名如 'ATR_None' 或 'ATR_0'，
+    # 而 capital_growth 在 param 为 None/0 时回退到 factor_name（如 'ATR'），
+    # 两者列名不匹配使 tool2 选基时找不到列
+    if factor_param is not None and factor_param != 0:
+        factor_col_name = f'{factor_name}_{factor_param}'
+    else:
+        factor_col_name = factor_name
 
     factor_module = _import_factor_module(factor_name)
     if factor_module is None:
@@ -106,7 +110,10 @@ def _compute_factor_incremental(fund_data, factor_name, factor_param):
         except Exception as e:
             logger.warning(f"计算因子 {factor_name} 时基金 {symbol} 出错: {e}")
             if factor_col_name not in fund_data[symbol].columns:
-                fund_data[symbol][factor_col_name] = 0
+                # M2-7 修复: 异常时填 NaN 而非 0，下游 delete_*_filter 会排除 NaN
+                # 并标记 is_valid=False，不影响排名
+                # 原 bug: 填 0 误导排名（0 可能非中位，让该基金排名虚高/虚低）
+                fund_data[symbol][factor_col_name] = float('nan')
 
     return factor_col_name
 
@@ -178,28 +185,59 @@ class SimpleFactorOptimizer:
         # HDF 缓存备份路径（优化结束后恢复原始缓存）
         self._cache_file = None
         self._cache_backup = None
+        # 修复 B6-13: cache_guard 上下文实例（load_data 启动，restore_cache 结束）
+        self._cache_guard_cm = None
 
     def load_data(self):
         """
         加载数据（仅调用一次，后续迭代在内存中增量计算）
         自动备份 HDF 缓存，优化结束后通过 restore_cache() 恢复。
 
+        修复 C-1: 备份后写入 .ok 原子标志；restore_cache 检查标志，
+        无标志（上次中断）则拒绝恢复并重算，防止污染主缓存。
+
+        修复 H-10: 添加上下文断言，确保在 SimpleFactorOptimizer 正确初始化后调用，
+        防止外部直接调 load_data() 在无 original_config 的情况下覆盖主缓存。
+
+        修复 B6-13: 备份/恢复逻辑委托 tools.cache_guard.cache_guard，
+        消除本类与 tool3 的重复实现（约 60 行 → 5 行委托调用）。
+
         Returns:
-        dict: 基金数据字典
+            dict: 基金数据字典
         """
+        # 延迟导入避免循环依赖
+        from tools.cache_guard import cache_guard
+
+        # 修复 H-10: 上下文断言，确保 self.config 和 self.original_config 已初始化
+        if not hasattr(self, 'config') or not hasattr(self, 'original_config'):
+            raise RuntimeError(
+                "load_data 必须在 SimpleFactorOptimizer 正确初始化后调用"
+                "（缺少 config 或 original_config 属性，可能通过 object.__new__ 绕过了 __init__）"
+            )
+
         logger.info("准备数据（确保缓存与当前config参数一致）...")
         prepare_data(self.config)
 
         logger.info("计算因子...")
         fund_data = calc_factors(self.config)
 
-        # 备份 HDF 缓存文件，防止迭代过程污染
+        # 修复 B5-2: 空基金数据短路，防止后续迭代产生无意义结果
+        if not fund_data:
+            logger.error("因子计算返回空数据，无法继续因子搜索")
+            raise RuntimeError("基金数据为空，无法进行因子搜索（calc_factors 返回 {}）")
+
+        # 修复 C-1 + B6-13: 委托 cache_guard 备份主缓存
+        # cache_guard 提供 .ok 原子标志 + 异常安全 finally 恢复 + 失败重算兜底
+        # 保留 .tool2_backup 后缀以与历史命名一致（避免遗留 .tool2_backup 文件孤立）
         fund_path = self.config.data_config.get('fund_path')
         self._cache_file = os.path.join(fund_path, 'cache', 'fund_data_with_factors.h5')
-        self._cache_backup = self._cache_file + '.tool2_backup'
-        if os.path.exists(self._cache_file):
-            shutil.copy2(self._cache_file, self._cache_backup)
-            logger.info(f"已备份 HDF 缓存 → {self._cache_backup}")
+        self._cache_guard_cm = cache_guard(
+            self._cache_file,
+            config_module=self.config,
+            backup_suffix='.tool2_backup',
+        )
+        # 手动 __enter__ 启动备份生命周期；restore_cache() 中 __exit__ 结束
+        self._cache_backup = self._cache_guard_cm.__enter__()
 
         # P1-1: 设置 DatetimeIndex，让回测调仓日过滤走 searchsorted 快路径（O(log n)）
         # 原实现未设置索引，每个调仓日对每只基金走 df[df['date']<date].copy() O(n) 全扫描
@@ -208,16 +246,23 @@ class SimpleFactorOptimizer:
         return fund_data
 
     def restore_cache(self):
-        """优化结束后恢复原始 HDF 缓存文件，防止迭代过程污染下游工具"""
-        if self._cache_backup and os.path.exists(self._cache_backup):
-            shutil.copy2(self._cache_backup, self._cache_file)
-            os.remove(self._cache_backup)
-            logger.info("已恢复原始 HDF 缓存文件")
-        elif self._cache_file and os.path.exists(self._cache_file):
-            # 没有备份但缓存已被污染 → 用原始 config 重新计算
-            logger.info("未找到备份，重新计算原始 HDF 缓存...")
-            calc_factors(self.config)
-            logger.info("原始 HDF 缓存已恢复")
+        """优化结束后恢复原始 HDF 缓存文件，防止迭代过程污染下游工具
+
+        修复 B6-13: 委托 cache_guard 恢复主缓存，本方法仅触发 __exit__。
+        cache_guard 内部已实现:
+        - C-1: .ok 原子标志校验备份完整性
+        - H-5: 恢复失败时强制重算（calc_factors）
+        - 无备份文件: 直接重算主缓存
+        """
+        cm = getattr(self, '_cache_guard_cm', None)
+        if cm is None:
+            return  # 无备份生命周期（load_data 未被调用或已 restore）
+        self._cache_guard_cm = None  # 防止重复 __exit__
+        try:
+            cm.__exit__(None, None, None)
+        except RuntimeError:
+            # cache_guard 的 __exit__ 已尝试重算；若重算也失败，向上抛
+            raise
 
     def evaluate_single_factor(self, fund_data, factor_name, factor_param,
                                filter_rule=None, keep_condition=None):
@@ -272,9 +317,6 @@ class SimpleFactorOptimizer:
                 }
 
         logger.info(f"评估因子: {factor_name}, 参数: {factor_param}")
-        
-        # 尝试进行评估，如果中途被中断也更新一次进度
-        _iteration_done = [False]
 
         # 根据因子组合模式构建 trial 配置
         # override: 仅覆盖同类因子中的同名项，保留 config 中其他因子
@@ -383,7 +425,7 @@ class SimpleFactorOptimizer:
                 _progress.advance(1, f"{factor_name} 参数={factor_param} (失败)")
                 return None
 
-        except Exception as e:
+        except Exception:
             logger.exception(f"评估因子 {factor_name} (参数={factor_param}) 时发生错误")
             # P1-3: 异常路径也推进进度，避免进度条卡住、total_iterations 与实际不符
             _progress.advance(1, f"{factor_name} 参数={factor_param} (异常)")
@@ -491,6 +533,9 @@ def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio',
     fig, ax = plt.subplots(figsize=(10, 6))
 
     results_df_sorted = results_df.sort_values('factor_param')
+    # C7 修复: reset_index 使 index label 与 positional index 一致
+    # 原 bug: sort_values 后 index label 乱序，bars[best_bar_idx] 用 label 索引 positional BarContainer → 着色错误
+    results_df_sorted = results_df_sorted.reset_index(drop=True)
     results_df_sorted['param_label'] = results_df_sorted['factor_param'].apply(
         lambda x: str(x) if not isinstance(x, (int, float)) else x
     )
@@ -500,6 +545,7 @@ def plot_simple_histogram(results_df, factor_name, target_metric='sharpe_ratio',
 
     # 标记最佳值
     best_param = best_result['factor_param']
+    # reset_index 后 .index[0] 即 positional index，与 BarContainer 一致
     best_bar_idx = results_df_sorted[results_df_sorted['factor_param'] == best_param].index[0]
     bars[best_bar_idx].set_color('red')
     bars[best_bar_idx].set_edgecolor('black')
@@ -787,9 +833,17 @@ def main():
 
     读取模块级配置变量（OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FILTER_FACTOR_NAMES 等），
     执行优化。UI 通过 patch 这些模块级变量后调用此函数。
-    
+
     也支持从环境变量读取参数（以 TOOL2_ 为前缀），用于 subprocess 模式。
+
+    修复 H-1: 入口设置随机种子，确保可复现性。
     """
+    # 修复 H-1: 显式设置随机种子，保证同配置多次运行结果一致
+    import random as _random
+    import numpy as _np
+    _random.seed(42)
+    _np.random.seed(42)
+
     global OUTPUT_DIR, ENABLE_FILTER_OPTIMIZATION, FACTOR_COMBINE_MODE, \
            FILTER_FACTOR_NAMES, FILTER_PARAM_VALUES, FILTER_RULES, \
            FILTER_KEEP_CONDITIONS, FILTER_FACTOR_TYPES, \
@@ -852,7 +906,19 @@ def main():
 
     if os.environ.get('TOOL2_ENABLE_CHART') is not None:
         ENABLE_CHART = (os.environ['TOOL2_ENABLE_CHART'] == '1')
-    
+
+    # 修复 B5-5: 校验因子参数范围非空，防止反转的 start/stop 导致空 range 静默跳过搜索
+    if not list(FILTER_PARAM_VALUES):
+        raise ValueError(
+            "FILTER_PARAM_VALUES 为空，请检查 TOOL2_FILTER_PARAM_START/STOP/STEP "
+            "（需 start <= stop 且 step > 0）"
+        )
+    if not list(SCREENING_PARAM_VALUES):
+        raise ValueError(
+            "SCREENING_PARAM_VALUES 为空，请检查 TOOL2_SCREENING_PARAM_START/STOP/STEP "
+            "（需 start <= stop 且 step > 0）"
+        )
+
     # 修复：因子名称格式转换 - 将 Alpha_XXX 转换为 Alpha_factors.Alpha_XXX
     def _normalize_factor_name(name):
         if name.startswith('Alpha_') and not name.startswith('Alpha_factors.'):
@@ -861,7 +927,17 @@ def main():
     
     FILTER_FACTOR_NAMES = [_normalize_factor_name(n) for n in FILTER_FACTOR_NAMES]
     SCREENING_FACTOR_NAMES = [_normalize_factor_name(n) for n in SCREENING_FACTOR_NAMES]
-    
+
+    # 修复 C-2: 启用过滤因子优化但未选择任何因子时抛异常，而非静默回退到硬编码默认
+    # 原实现：FILTER_FACTOR_NAMES = ['MaxDrawdown', 'Drawdown'] 作为模块级默认，
+    # 用户清空 UI 多选后 env var 为空字符串，os.environ.get 返回 falsy，
+    # 导致模块级默认仍生效，用户误以为用自定义因子实际跑的是默认因子。
+    if ENABLE_FILTER_OPTIMIZATION and not FILTER_FACTOR_NAMES:
+        raise ValueError(
+            "修复 C-2: 启用了过滤因子优化但未选择任何过滤因子。"
+            "请在 UI 中至少选择一个因子，或关闭 ENABLE_FILTER_OPTIMIZATION。"
+        )
+
     # 确保输出目录存在
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -965,7 +1041,7 @@ def main():
             "enable_chart": ENABLE_CHART,
         }
         checkpoint.set_run_config(run_config)
-        logger.info(f"💾 运行参数配置已保存到 checkpoint")
+        logger.info("💾 运行参数配置已保存到 checkpoint")
 
         # 计算 checkpoint 已覆盖的迭代数（用于日志 + 进度调整）
         finished_keys = set(checkpoint.keys())
@@ -985,7 +1061,7 @@ def main():
         if ENABLE_FILTER_OPTIMIZATION:
             logger.info("=" * 60)
             logger.info("【模式：过滤因子优化】开始执行过滤因子优化（前置过滤和后置过滤）")
-            logger.info(f"筛选因子配置：使用 config.py 中的配置")
+            logger.info("筛选因子配置：使用 config.py 中的配置")
             logger.info(f"筛选因子列表: {[f[0] for f in config.screening_factors]}")
 
             for factor_name in eff_filter_factor_names:
@@ -997,7 +1073,12 @@ def main():
                                 return
 
                             if _pause_event is not None:
-                                _pause_event.wait()
+                                # M2-1 修复: wait() 加 timeout，暂停期间也能响应停止信号
+                                # 原 bug: _pause_event.wait() 无 timeout，暂停期间无法响应停止信号
+                                while not _pause_event.wait(timeout=1.0):
+                                    if _should_stop():
+                                        logger.info("暂停期间检测到停止信号，终止优化")
+                                        return
                                 if _should_stop():
                                     logger.info("检测到停止信号，终止优化")
                                     return
@@ -1042,7 +1123,11 @@ def main():
                         return
 
                     if _pause_event is not None:
-                        _pause_event.wait()
+                        # M2-1 修复: wait() 加 timeout，暂停期间也能响应停止信号
+                        while not _pause_event.wait(timeout=1.0):
+                            if _should_stop():
+                                logger.info("暂停期间检测到停止信号，终止优化")
+                                return
                         if _should_stop():
                             logger.info("检测到停止信号，终止优化")
                             return
