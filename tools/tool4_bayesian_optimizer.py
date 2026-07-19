@@ -334,11 +334,11 @@ def _format_candidate_info(candidate):
 # 优化参数配置
 # ====================================================================================================
 
-PROGRAM_NAME = 'bayesian_test'
+PROGRAM_NAME = 'bayesian_test_v6'
 OUTPUT_DIR = f'data\\参数调优结果\\{PROGRAM_NAME}'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-N_TRIALS = 151  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
+N_TRIALS = 300  # 贝叶斯优化迭代次数，次数越多搜索越充分但耗时越长
 # P2-2: 并行 trial 数量。_objective 已改为纯内存数据流（self.fund_data 只读共享，
 # build_slim_fund_data 列切片返回副本，calculate_capital_growth 不修改入参 fund_data，
 # skip_chart=True 规避 matplotlib 非线程安全），故 n_jobs>1 不会引发 HDF 并发读写或
@@ -354,22 +354,22 @@ SEARCH_SPACE = {
     'holding_period': {
         'enable': True,
         'type': 'int',
-        'low': 10,
-        'high': 31,
+        'low': 5,
+        'high': 18,
         'step': 1,
     },
     'max_holding_count': {
         'enable': True,
         'type': 'int',
-        'low': 2,
-        'high': 5,
+        'low': 4,
+        'high': 14,
         'step': 1,
     },
     'offset': {
         'enable': True,
         'type': 'int',
         'low': 0,
-        'high': 30,
+        'high': 10,
         'step': 1,
     },
     'reallocate_funds': {
@@ -943,178 +943,25 @@ def _check_search_space_consistency(old_distributions):
     return False, '；'.join(parts)
 
 SCREENING_FACTOR_SPACE = {
-    # === 趋势/动量类 ===
-    # 'ER': (5, 50, 5),
-    # 'PctChange': (5, 60, 5),
-    # 'PctChangeMax': (5, 60, 5),
-    # 'MaSlope': (10, 60, 5),
-    # 'MACDDif': (5, 40, 5),
-    # 'AO': (5, 30, 5),
-    # 'Rsi': (5, 30, 5),
-    # 'Cmo': (10, 30, 5),
-    # 'Ichimoku': (20, 60, 5),
-    # 'TMV': (10, 40, 5),
-    # 'Trend_score': (10, 60, 5),
-    # 'Trend_score2': (10, 60, 5),
-    # 'Ema7Slope': (5, 30, 5),
-    # '9_SharpeMomentum': (5, 30, 5),
-    # 'GainLossRatio': (5, 30, 5),
-    # 'Alpha101': (10, 40, 5),
-    # 'BOP': (10, 30, 5),
-    # 'MarketVolumeGrowth': (5, 30, 5),
-    # 'SVWapBias': (10, 40, 5),
-    # 'VWapBias_Optimized': (10, 40, 5),
-    # 'roc': (5, 30, 5),
-    # '多头止盈': (5, 30, 5),
-
-    # # === 超买超卖类 ===
-    # 'KdjJ': (5, 30, 5),
-    # 'Cci': (10, 40, 5),
-    # 'Cci_EMA': (10, 40, 5),
-    # 'CciBiasDiff': (10, 40, 5),
-    # 'CciBiasRatio': (10, 40, 5),
-    # 'Z-CCI_EMA': (10, 40, 5),
-    # 'BearishComposite': (10, 40, 5),
-    # 'BearishCompositeSingle': (10, 40, 5),
-    # 'Dmom': (10, 40, 5),
-    # 'Hdd': (10, 40, 5),
-    # 'Kdj': (5, 30, 5),
-
-    # # === 趋势强度/波动类 ===
-    # 'ADX': (10, 40, 5),
-    # 'AdxPlus': (10, 40, 5),
-    # 'AdxVolWaves': (10, 40, 5),
-    # 'ATR': (10, 40, 5),
-    # 'AtrCloseRatio': (10, 40, 5),
-    # 'NATR_Pct': (10, 40, 5),
-    # 'Boll': (10, 40, 5),
-    # 'Bolling_v1': (10, 40, 5),
-    # 'BOLL_Width': (10, 40, 5),
-    # 'Bias': (10, 40, 5),
-    # 'BiasSma': (10, 40, 5),
-
-    # # === 成交量/流动性类 ===
-    # 'Amv': (10, 40, 5),
-    # 'QuoteVolumeMeanQ': (10, 40, 5),
-    # 'VolumeUP': (10, 40, 5),
-    # 'Volume_RS': (10, 40, 5),
-    # 'UpRatio': (10, 40, 5),
-    # 'UpTimeRatio': (10, 40, 5),
-    # 'UpVolRatio': (10, 40, 5),
-    # 'TurnoverRate': (10, 40, 5),
-    # 'BreakoutPct': (10, 40, 5),
-
-    # # === 辅助/复合类 ===
-    # 'MAAMT': (10, 60, 5),
-    # 'MA_Alignment': (10, 60, 5),
-    # 'NatGator': (10, 40, 5),
-    # 'PctMax': (10, 40, 5),
-    # 'PSY': (10, 40, 5),
-    # 'Rejection_Max': (5, 30, 5),
-    # 'VAB_Peak': (5, 30, 5),
-    # 'MaxDrawdown': (10, 40, 5),
-    # 'Drawdown': (10, 40, 5),
-    # 'ResidualVolatility': (10, 40, 5),
-
-    # === Alpha101 系列 (Alphalens 因子) ===
-    # 修复 H-8: 统一为 dict 格式，避免 tuple/dict 类型混淆导致一致性检查误报
-   'Alpha_001': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_002': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_003': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_004': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_005': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_006': {'param_range': (10, 61, 10), 'enable': True},
-    'Alpha_007': {'param_range': (10, 61, 10), 'enable': True},
-    # 'Alpha_008': (10, 61, 10),
-    # 'Alpha_009': (10, 61, 10),
-    # 'Alpha_010': (10, 61, 10),
-    # 'Alpha_011': (10, 61, 10),
-    # 'Alpha_012': (10, 61, 10),
-    # 'Alpha_013': (10, 61, 10),
-    # 'Alpha_014': (10, 61, 10),
-    # 'Alpha_015': (10, 61, 10),
-    # 'Alpha_016': (10, 61, 10),
-    # 'Alpha_017': (10, 61, 10),
-    # 'Alpha_018': (10, 61, 10),
-    # 'Alpha_019': (10, 61, 10),
-    # 'Alpha_020': (10, 61, 10),
-    # 'Alpha_021': (10, 61, 10),
-    # 'Alpha_023': (10, 61, 10),
-    # 'Alpha_024': (10, 61, 10),
-    # 'Alpha_025': (10, 61, 10),
-    # 'Alpha_026': (10, 61, 10),
-    # 'Alpha_027': (10, 61, 10),
-    # 'Alpha_028': (10, 61, 10),
-    # 'Alpha_029': (10, 61, 10),
-    # 'Alpha_030': (10, 61, 10),
-    # 'Alpha_031': (10, 61, 10),
-    # 'Alpha_032': (10, 61, 10),
-    # 'Alpha_033': (10, 61, 10),
-    # 'Alpha_034': (10, 61, 10),
-    # 'Alpha_035': (10, 61, 10),
-    # 'Alpha_036': (10, 61, 10),
-    # 'Alpha_037': (10, 61, 10),
-    # 'Alpha_038': (10, 61, 10),
-    # 'Alpha_039': (10, 61, 10),
-    # 'Alpha_040': (10, 61, 10),
-    # 'Alpha_041': (10, 61, 10),
-    # 'Alpha_043': (10, 61, 10),
-    # 'Alpha_044': (10, 61, 10),
-    # 'Alpha_045': (10, 61, 10),
-    # 'Alpha_046': (10, 61, 10),
-    # 'Alpha_047': (10, 61, 10),
-    # 'Alpha_048': (10, 61, 10),
-    # 'Alpha_049': (10, 61, 10),
-    # 'Alpha_050': (10, 61, 10),
-    # 'Alpha_051': (10, 61, 10),
-    # 'Alpha_052': (10, 61, 10),
-    # 'Alpha_053': (10, 61, 10),
-    # 'Alpha_054': (10, 61, 10),
-    # 'Alpha_055': (10, 61, 10),
-    # 'Alpha_056': (10, 61, 10),
-    # 'Alpha_057': (10, 61, 10),
-    # 'Alpha_058': (10, 61, 10),
-    # 'Alpha_059': (10, 61, 10),
-    # 'Alpha_060': (10, 61, 10),
-    # 'Alpha_061': (10, 61, 10),
-    # 'Alpha_062': (10, 61, 10),
-    # 'Alpha_063': (10, 61, 10),
-    # 'Alpha_064': (10, 61, 10),
-    # 'Alpha_065': (10, 61, 10),
-    # 'Alpha_066': (10, 61, 10),
-    # 'Alpha_067': (10, 61, 10),
-    # 'Alpha_068': (10, 61, 10),
-    # 'Alpha_069': (10, 61, 10),
-    # 'Alpha_070': (10, 61, 10),
-    # 'Alpha_071': (10, 61, 10),
-    # 'Alpha_072': (10, 61, 10),
-    # 'Alpha_073': (10, 61, 10),
-    # 'Alpha_074': (10, 61, 10),
-    # 'Alpha_075': (10, 61, 10),
-    # 'Alpha_076': (10, 61, 10),
-    # 'Alpha_077': (10, 61, 10),
-    # 'Alpha_078': (10, 61, 10),
-    # 'Alpha_079': (10, 61, 10),
-    # 'Alpha_080': (10, 61, 10),
-    # 'Alpha_081': (10, 61, 10),
-    # 'Alpha_082': (10, 61, 10),
-    # 'Alpha_084': (10, 61, 10),
-    # 'Alpha_085': (10, 61, 10),
-    # 'Alpha_086': (10, 61, 10),
-    # 'Alpha_087': (10, 61, 10),
-    # 'Alpha_088': (10, 61, 10),
-    # 'Alpha_089': (10, 61, 10),
-    # 'Alpha_090': (10, 61, 10),
-    # 'Alpha_091': (10, 61, 10),
-    # 'Alpha_092': (10, 61, 10),
-    # 'Alpha_093': (10, 61, 10),
-    # 'Alpha_094': (10, 61, 10),
-    # 'Alpha_095': (10, 61, 10),
-    # 'Alpha_096': (10, 61, 10),
-    # 'Alpha_097': (10, 61, 10),
-    # 'Alpha_098': (10, 61, 10),
-    # 'Alpha_099': (10, 61, 10),
-    # 'Alpha_100': (10, 61, 10),
+    # === 第六轮: 保持Round5搜索范围 + 300次迭代 + 更新种子 ===
+    # Round5最优: Cci(24,asc=False,w=0.7) + Adx(39,asc=True,w=0.4), Sharpe=1.709
+    # Round5 Top10集中在: hp=9, mhc=9, off=5, Adx param=33-39
+    # Round6策略: 搜索空间保持不变(给TPE足够探索空间), 加大迭代到300,
+    #            更新种子为Round5最优参数让TPE从更强起点出发
+    # CciBiasDiff: Round5最优 param=24 → 搜索 15-45, step=1
+    'CciBiasDiff': {
+        'enable': True,
+        'param_range': (15, 45, 1),
+        'ascending_choices': [False, True],
+        'weight_range': (0.3, 1.0, 0.1),
+    },
+    # AdxVolWaves: Round5最优 param=39 → 搜索 30-70, step=1
+    'AdxVolWaves': {
+        'enable': True,
+        'param_range': (30, 70, 1),
+        'ascending_choices': [True, False],
+        'weight_range': (0.3, 1.0, 0.1),
+    },
 }
 
 # ====================================================================================================
@@ -2568,6 +2415,71 @@ class BayesianOptimizer:
                 load_if_exists=True,
             )
             logger.info(f"[新 Study] SQLite 存储: {db_path}")
+
+            # === Round6: enqueue_trial 种子注入 Round5 最优参数 ===
+            # Round5最优(Sharpe=1.709): hp=9, mhc=9, off=5, Cci(24,F,0.7), Adx(39,T,0.4)
+            # Round5 Top10集中在 Adx param=33-39, 给TPE更强起点探索最优区域附近
+            baseline_seeds = [
+                # 种子1: Round5精确最优参数 (Sharpe=1.709)
+                {
+                    'holding_period': 9,
+                    'max_holding_count': 9,
+                    'offset': 5,
+                    'sf_combo': '0',
+                    'sf_CciBiasDiff_param': 24,
+                    'sf_CciBiasDiff_asc': False,
+                    'sf_CciBiasDiff_weight': 0.7,
+                    'sf_AdxVolWaves_param': 39,
+                    'sf_AdxVolWaves_asc': True,
+                    'sf_AdxVolWaves_weight': 0.4,
+                },
+                # 种子2: Round5 Top4参数 Adx=33 (Sharpe=1.687)
+                {
+                    'holding_period': 9,
+                    'max_holding_count': 9,
+                    'offset': 5,
+                    'sf_combo': '0',
+                    'sf_CciBiasDiff_param': 24,
+                    'sf_CciBiasDiff_asc': False,
+                    'sf_CciBiasDiff_weight': 0.7,
+                    'sf_AdxVolWaves_param': 33,
+                    'sf_AdxVolWaves_asc': True,
+                    'sf_AdxVolWaves_weight': 0.4,
+                },
+                # 种子3: Round5最优 + 微调持仓 (探索hp/mhc交互)
+                {
+                    'holding_period': 8,
+                    'max_holding_count': 10,
+                    'offset': 5,
+                    'sf_combo': '0',
+                    'sf_CciBiasDiff_param': 24,
+                    'sf_CciBiasDiff_asc': False,
+                    'sf_CciBiasDiff_weight': 0.7,
+                    'sf_AdxVolWaves_param': 39,
+                    'sf_AdxVolWaves_asc': True,
+                    'sf_AdxVolWaves_weight': 0.4,
+                },
+                # 种子4: Round5最优 + 微调权重 (探索权重影响)
+                {
+                    'holding_period': 9,
+                    'max_holding_count': 9,
+                    'offset': 5,
+                    'sf_combo': '0',
+                    'sf_CciBiasDiff_param': 24,
+                    'sf_CciBiasDiff_asc': False,
+                    'sf_CciBiasDiff_weight': 0.8,
+                    'sf_AdxVolWaves_param': 35,
+                    'sf_AdxVolWaves_asc': True,
+                    'sf_AdxVolWaves_weight': 0.5,
+                },
+            ]
+            for i, seed_params in enumerate(baseline_seeds):
+                study.enqueue_trial(seed_params)
+                logger.info(f"  [种子 {i+1}/{len(baseline_seeds)}] 已注入: hp={seed_params['holding_period']}, "
+                           f"mhc={seed_params['max_holding_count']}, off={seed_params['offset']}, "
+                           f"Cci={seed_params['sf_CciBiasDiff_param']}(w={seed_params['sf_CciBiasDiff_weight']}), "
+                           f"Adx={seed_params['sf_AdxVolWaves_param']}(w={seed_params['sf_AdxVolWaves_weight']})")
+            logger.info(f"[enqueue_trial] 已注入 {len(baseline_seeds)} 个种子参数, TPE将优先评估这些组合")
 
         # 恢复 fund_data（如果预计算后被释放了）
         if self.fund_data is None:

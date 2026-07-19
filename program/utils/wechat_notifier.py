@@ -140,7 +140,61 @@ class WeChatNotifier:
 ---
 """
 
-            if holdings_df is not None and not holdings_df.empty:
+            # 检查当前是否空仓：capital_curve 最后一天的 holdings 为空列表
+            is_empty_position = False
+            if capital_curve is not None and not capital_curve.empty and 'holdings' in capital_curve.columns:
+                last_holdings = capital_curve['holdings'].iloc[-1]
+                if isinstance(last_holdings, list) and len(last_holdings) == 0:
+                    is_empty_position = True
+                    last_data_date_ts = pd.Timestamp(capital_curve['date'].iloc[-1]) if 'date' in capital_curve.columns else None
+                    content += f"""### ⚠️ 当前空仓
+
+**空仓日期**: {last_data_date_ts.strftime('%Y-%m-%d') if last_data_date_ts is not None else '未知'}
+
+> 选基条件未筛选出符合条件的基金，当前已清仓转为现金。
+> 下次调仓日将重新选基。
+
+"""
+                elif holdings_df is not None and not holdings_df.empty:
+                    latest_date = holdings_df['date'].max()
+                    latest_holdings = holdings_df[holdings_df['date'] == latest_date]
+                    latest_holdings = latest_holdings[latest_holdings['fund_code'] != '']
+
+                    if not latest_holdings.empty:
+                        content += f"""### 🏦 当前持仓
+
+**持仓日期**: {pd.Timestamp(latest_date).strftime('%Y-%m-%d') if hasattr(latest_date, 'strftime') else str(latest_date)}
+
+| 基金代码 | 基金名称 | 收盘价 | 持仓股数 | 前日涨跌幅 |
+|----------|----------|--------|----------|------------|
+"""
+
+                        for _, row in latest_holdings.iterrows():
+                            fund_code = row['fund_code']
+                            fund_name = row.get('fund_name', fund_code)
+
+                            close_price_str = '-'
+                            daily_change = '-'
+                            shares = '-'
+
+                            if fund_code in fund_data:
+                                df = fund_data[fund_code]
+                                if not df.empty and 'close' in df.columns and 'date' in df.columns:
+                                    df_sorted = df.sort_values('date').reset_index(drop=True)
+                                    last_idx = len(df_sorted) - 1
+                                    close_price = df_sorted['close'].iloc[last_idx]
+                                    close_price_str = f"{close_price:.3f}"
+                                    if last_idx >= 1:
+                                        prev_close = df_sorted['close'].iloc[last_idx - 1]
+                                        if prev_close > 0:
+                                            daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
+
+                            if fund_code in holdings_detail:
+                                detail = holdings_detail[fund_code]
+                                shares = int(detail.get('shares', 0)) if detail.get('shares') else '-'
+
+                            content += f"| {fund_code} | {fund_name} | {close_price_str} | {shares} | {daily_change} |\n"
+            elif holdings_df is not None and not holdings_df.empty:
                 latest_date = holdings_df['date'].max()
                 latest_holdings = holdings_df[holdings_df['date'] == latest_date]
                 latest_holdings = latest_holdings[latest_holdings['fund_code'] != '']
@@ -461,7 +515,61 @@ class WeChatNotifier:
             last_rebalance_info = selection_results.get('last_rebalance_info', {})
             holdings_detail = last_rebalance_info.get('holdings_detail', {})
 
-            if holdings_df is not None and not holdings_df.empty:
+            # 检查当前是否空仓：capital_growth 最后一天的 holdings 为空列表
+            is_empty_position = False
+            if capital_growth is not None and not capital_growth.empty and 'holdings' in capital_growth.columns:
+                last_holdings = capital_growth['holdings'].iloc[-1]
+                if isinstance(last_holdings, list) and len(last_holdings) == 0:
+                    is_empty_position = True
+                    last_data_date_ts = pd.Timestamp(capital_growth['date'].iloc[-1]) if 'date' in capital_growth.columns else None
+                    content += f"""### ⚠️ 当前空仓
+
+**空仓日期**: {last_data_date_ts.strftime('%Y-%m-%d') if last_data_date_ts is not None else '未知'}
+
+> 选基条件未筛选出符合条件的基金，当前已清仓转为现金。
+> 下次调仓日将重新选基。
+
+"""
+                elif holdings_df is not None and not holdings_df.empty:
+                    latest_date = holdings_df['date'].max()
+                    latest_holdings = holdings_df[holdings_df['date'] == latest_date]
+                    latest_holdings = latest_holdings[latest_holdings['fund_code'] != '']
+
+                    if not latest_holdings.empty:
+                        content += f"""### 🏦 当前持仓
+
+**持仓日期**: {pd.Timestamp(latest_date).strftime('%Y-%m-%d') if hasattr(latest_date, 'strftime') else str(latest_date)}
+
+| 基金代码 | 基金名称 | 收盘价 | 持仓股数 | 前日涨跌幅 |
+|----------|----------|--------|----------|------------|
+"""
+
+                        for _, row in latest_holdings.iterrows():
+                            fund_code = row['fund_code']
+                            fund_name = row.get('fund_name', fund_code)
+
+                            close_price_str = '-'
+                            daily_change = '-'
+                            shares = '-'
+                            
+                            if fund_code in fund_data:
+                                df = fund_data[fund_code]
+                                if not df.empty and 'close' in df.columns and 'date' in df.columns:
+                                    df_sorted = df.sort_values('date').reset_index(drop=True)
+                                    last_idx = len(df_sorted) - 1
+                                    close_price = df_sorted['close'].iloc[last_idx]
+                                    close_price_str = f"{close_price:.3f}"
+                                    if last_idx >= 1:
+                                        prev_close = df_sorted['close'].iloc[last_idx - 1]
+                                        if prev_close > 0:
+                                            daily_change = f"{(close_price / prev_close - 1) * 100:.2f}%"
+
+                            if fund_code in holdings_detail:
+                                detail = holdings_detail[fund_code]
+                                shares = int(detail.get('shares', 0)) if detail.get('shares') else '-'
+
+                            content += f"| {fund_code} | {fund_name} | {close_price_str} | {shares} | {daily_change} |\n"
+            elif holdings_df is not None and not holdings_df.empty:
                 latest_date = holdings_df['date'].max()
                 latest_holdings = holdings_df[holdings_df['date'] == latest_date]
                 latest_holdings = latest_holdings[latest_holdings['fund_code'] != '']

@@ -1140,8 +1140,26 @@ def calculate_capital_growth(config, offset=0, notifier=None, alarm_mode=False, 
                 'is_rebalance_day': is_rebalance_day
             })
         else:
-            if verbose:
-                print(f"{date}: 非调仓日且没有持仓，跳过记录")
+            # 空仓期间也记录资金曲线（现金不变，daily_return=0），
+            # 确保 capital_df 的最后日期与 sorted_dates[-1] 一致，
+            # 避免 alarm 通知中数据截止日期早于实际最新数据日期。
+            total_net_value = cash
+            prev_capital = current_capital
+            current_capital = total_net_value
+            portfolio_return = (total_net_value / prev_capital - 1) if prev_capital > 0 else 0
+            
+            capital_curve.append({
+                'date': date,
+                'capital': total_net_value,
+                'daily_return': portfolio_return,
+                'holdings': [],
+                'stock_market_value': 0,
+                'cash': cash,
+                'holdings_market_values': {},
+                'current_period_days': current_period_days,
+                'total_period_days': rebalance_days,
+                'is_rebalance_day': False
+            })
         
         # 递增当前持仓天数（在记录后递增，确保调仓日记录为0）
         current_period_days += 1

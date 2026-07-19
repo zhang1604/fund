@@ -31,7 +31,7 @@ BASE_DIR = Path(__file__).parent.resolve()
 LOG_DIR = BASE_DIR / 'data' / 'logs'
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-TEST_MODE = False  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
+TEST_MODE = True  # True: 测试模式，只获取少量数据；False: 正常模式，获取全部数据
 TEST_FUND_COUNT = 1  # 测试模式下的基金数量
 
 CONFIG_FILES = [
@@ -140,7 +140,7 @@ def run_alarm(config_module, config_name):
         traceback.print_exc()
         return False
 
-def _extract_strategy_summary(strategy_result, config_name, config_module, capital_growth, holdings_df, selection_results):
+def _extract_strategy_summary(strategy_result, config_name, config_module, capital_growth, holdings_df, selection_results, fund_data=None):
     """
     从单个策略的执行结果中抽取汇总字段，写入 strategy_result 字典。
 
@@ -153,6 +153,7 @@ def _extract_strategy_summary(strategy_result, config_name, config_module, capit
     """
     strategy_result['config_name'] = config_name
     strategy_result['short_name'] = config_name.replace('strategy.', '')
+    strategy_result['fund_data'] = fund_data  # 保存用于推算持仓天数
 
     # 最近调仓日期
     last_rebalance = selection_results.get('last_rebalance_date') if selection_results else None
@@ -169,7 +170,47 @@ def _extract_strategy_summary(strategy_result, config_name, config_module, capit
         # current_period_days 是从最近一次调仓起已持仓天数
         if 'total_period_days' in capital_growth.columns and 'current_period_days' in capital_growth.columns:
             total_pd = int(capital_growth['total_period_days'].iloc[-1])
-            cur_pd = int(capital_growth['current_period_days'].iloc[-1])
+
+            # 修复: 优先用 last_rebalance_date 和回测最后一天的日期来计算实际持仓天数。
+            # 原因: 多 offset 合并时 current_period_days 被硬编码为 0（step3_select_fund L221），
+            #       单 offset 路径虽然正确，但回测最后一天恰好是调仓日时也会显示 0，
+            #       用实际日期差重新计算更可靠。
+            # 另外：当回测数据截止日期早于今天时，需要用 fund_data 中的交易日来推算到今天的持仓天数，
+            #       并对 total_period_days 取模（与 wechat_notifier.py 保持一致）。
+            cur_pd = int(capital_growth['current_period_days'].iloc[-1])  # 回退值
+            if last_rebalance is not None and 'date' in capital_growth.columns:
+                try:
+                    last_date = capital_growth['date'].iloc[-1]
+                    # 统计 capital_growth 中 date > last_rebalance 的行数（交易日数）
+                    after_rebalance = (capital_growth['date'] > last_rebalance).sum()
+                    if after_rebalance >= 0:
+                        cur_pd = int(after_rebalance)
+
+                    # 如果回测数据截止日期早于今天，用 fund_data 中的交易日推算到今天
+                    today = pd.Timestamp(datetime.now().date())
+                    last_date_ts = pd.Timestamp(last_date)
+                    if last_date_ts < today:
+                        # 从 fund_data 中收集所有交易日
+                        trading_dates = set()
+                        if 'fund_data' in strategy_result and strategy_result['fund_data']:
+                            for symbol, df in strategy_result['fund_data'].items():
+                                if 'date' in df.columns:
+                                    trading_dates.update(df['date'].tolist())
+                        trading_dates = sorted(trading_dates)
+                        last_rebalance_ts = pd.Timestamp(last_rebalance)
+                        # 统计从上次调仓到今天的交易日数
+                        days_since_rebalance = len([
+                            d for d in trading_dates 
+                            if last_rebalance_ts < pd.Timestamp(d) <= today
+                        ])
+                        # 取模：超过持仓周期后重置（与 wechat_notifier.py 保持一致）
+                        if days_since_rebalance >= total_pd:
+                            days_since_rebalance = days_since_rebalance % total_pd
+                        cur_pd = int(days_since_rebalance)
+
+                except Exception:
+                    pass  # 类型不匹配等异常时回退到 current_period_days
+
             remaining = max(total_pd - cur_pd, 0)
             strategy_result['next_rebalance_in'] = remaining
             strategy_result['holding_period'] = total_pd
@@ -178,7 +219,17 @@ def _extract_strategy_summary(strategy_result, config_name, config_module, capit
             strategy_result['holding_period'] = None
 
     # 持仓信息（简化为代码列表，截断过长）
-    if holdings_df is not None and not holdings_df.empty:
+    # 优先检查 capital_growth 最后一天是否空仓
+    is_empty_position = False
+    if capital_growth is not None and not capital_growth.empty and 'holdings' in capital_growth.columns:
+        last_holdings = capital_growth['holdings'].iloc[-1]
+        if isinstance(last_holdings, list) and len(last_holdings) == 0:
+            is_empty_position = True
+
+    if is_empty_position:
+        strategy_result['holdings_funds'] = []
+        strategy_result['is_empty_position'] = True
+    elif holdings_df is not None and not holdings_df.empty:
         try:
             latest_date = holdings_df['date'].max()
             latest_holdings = holdings_df[holdings_df['date'] == latest_date]
@@ -189,8 +240,13 @@ def _extract_strategy_summary(strategy_result, config_name, config_module, capit
                 if code:
                     holdings_list.append(code)
             strategy_result['holdings_funds'] = holdings_list
+            strategy_result['is_empty_position'] = False
         except Exception:
             strategy_result['holdings_funds'] = []
+            strategy_result['is_empty_position'] = False
+    else:
+        strategy_result['holdings_funds'] = []
+        strategy_result['is_empty_position'] = False
 
 
 def _make_progress_bar(current, total, width=12):
@@ -281,11 +337,14 @@ def build_summary_markdown(summary_results, run_time=None):
         else:
             bar = _make_progress_bar(0, 1)
         holdings = r.get('holdings_funds') or []
+        is_empty = r.get('is_empty_position', False)
         if holdings:
             shown = holdings[:6]
             code_str = ','.join(shown)
             if len(holdings) > 6:
                 code_str += f' ...+{len(holdings) - 6}'
+        elif is_empty:
+            code_str = '⚠️ 空仓'
         else:
             code_str = '空仓'
         lines.append(f"   📊 持仓进度: `{bar}`  {code_str}")
@@ -502,7 +561,8 @@ def run_all_alarms():
                 # 提取汇总信息
                 _extract_strategy_summary(
                     strategy_result, config_name, config_module,
-                    capital_growth, holdings_df, selection_results
+                    capital_growth, holdings_df, selection_results,
+                    fund_data=fund_data
                 )
 
                 print("成功获取资金曲线和持仓数据")
@@ -572,12 +632,16 @@ def schedule_task():
     print(f"当前时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 60)
     print("定时任务配置:")
-    print("- 执行时间: 每天 08:20")
+    print("- 执行时间: 每周一至周五 08:20")
     print("- 执行函数: run_all_alarms()")
     print("- 程序将持续运行，按 Ctrl+C 停止")
     print("=" * 60)
 
-    schedule.every().day.at("08:20", "Asia/Shanghai").do(run_all_alarms)
+    schedule.every().monday.at("08:20", "Asia/Shanghai").do(run_all_alarms)
+    schedule.every().tuesday.at("08:20", "Asia/Shanghai").do(run_all_alarms)
+    schedule.every().wednesday.at("08:20", "Asia/Shanghai").do(run_all_alarms)
+    schedule.every().thursday.at("08:20", "Asia/Shanghai").do(run_all_alarms)
+    schedule.every().friday.at("08:20", "Asia/Shanghai").do(run_all_alarms)
 
     run_all_alarms()
 

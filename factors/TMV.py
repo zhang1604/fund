@@ -103,8 +103,13 @@ def calculate_adx(candle_df, n):
     
     # 计算平滑的TR、DM+、DM-
     tr_smooth = tr.ewm(alpha=1/n, adjust=False).mean()
-    dm_plus_smooth = pd.Series(dm_plus).ewm(alpha=1/n, adjust=False).mean()
-    dm_minus_smooth = pd.Series(dm_minus).ewm(alpha=1/n, adjust=False).mean()
+    # 修复: np.where 返回 numpy array, pd.Series() 默认创建 RangeIndex,
+    # 当 candle_df 拥有 DatetimeIndex 时(如贝叶斯优化器预计算阶段)会导致索引错位,
+    # 后续 di_plus = dm_plus_smooth / tr_smooth 产生全 NaN 并触发
+    # "Can only compare identically-labeled Series objects" 错误。
+    # 显式传入 candle_df.index 保证索引对齐。
+    dm_plus_smooth = pd.Series(dm_plus, index=candle_df.index).ewm(alpha=1/n, adjust=False).mean()
+    dm_minus_smooth = pd.Series(dm_minus, index=candle_df.index).ewm(alpha=1/n, adjust=False).mean()
     
     # 计算方向性指标DI+ 和 DI-
     di_plus = (dm_plus_smooth / tr_smooth) * 100
