@@ -23,38 +23,71 @@ pd.set_option('expand_frame_repr', False)
 pd.set_option('display.unicode.ambiguous_as_wide', True)
 pd.set_option('display.unicode.east_asian_width', True)
 
-current_date = datetime.now().strftime("%Y%m%d")
-response = ak.fund_etf_spot_ths(date=current_date)
-symbol_list = response['基金代码'].tolist()
+# 延迟获取 symbol_list：避免模块导入时调用 API
+# 改为在 main() 函数中获取
+symbol_list = []
+
+# 全局缓存：基金代码到名称/类型的映射
+_fund_info_cache = {}
 
 print_lock = threading.Lock()
-
-# MC-9 修复: TDX 服务器 IP 从环境变量读取，支持多 IP 轮询回退
-# 原 bug: 硬编码 '101.227.73.79'，服务器不可用时无法切换
-TDX_SERVER_IPS = os.environ.get('TDX_SERVER_IPS', '101.227.73.79,115.238.90.165,117.184.140.156').split(',')
-TDX_SERVER_PORT = int(os.environ.get('TDX_SERVER_PORT', '7709'))
-
-def _create_tdx_client():
-    """尝试按顺序连接 TDX 服务器，返回首个可用客户端"""
-    for ip in TDX_SERVER_IPS:
-        ip = ip.strip()
-        if not ip:
-            continue
-        try:
-            client = Quotes.factory(market='std', ip=ip, port=TDX_SERVER_PORT)
-            return client
-        except Exception as e:
-            safe_print(f"⚠️ TDX 服务器 {ip}:{TDX_SERVER_PORT} 连接失败: {e}，尝试下一个")
-    raise RuntimeError(f"所有 TDX 服务器均不可用: {TDX_SERVER_IPS}")
-
-# 创建全局的 mootdx 客户端
-tdx_client = _create_tdx_client()
 
 
 def safe_print(*args, **kwargs):
     """线程安全的打印函数"""
     with print_lock:
         print(*args, **kwargs)
+
+
+# MC-9 修复: 让 mootdx 自动选择最优服务器
+# 原 bug: 硬编码 IP 在某些网络环境下不可用
+
+# 延迟初始化：避免模块导入时就连接服务器
+_tdx_client = None
+_tdx_client_lock = threading.Lock()
+
+
+def _get_tdx_client():
+    """获取或创建 mootdx 客户端（延迟初始化）"""
+    global _tdx_client
+    if _tdx_client is not None:
+        return _tdx_client
+
+    with _tdx_client_lock:
+        if _tdx_client is not None:
+            return _tdx_client
+
+        try:
+            # 不指定 IP，让 mootdx 从配置文件中自动选择最优服务器
+            client = Quotes.factory(market='std')
+            _tdx_client = client
+            return client
+        except Exception as e:
+            safe_print(f"⚠️ mootdx 自动选择服务器失败: {e}，尝试备用服务器")
+            # 尝试使用配置文件中的几个备用服务器
+            import json
+            config_path = os.path.expanduser('~/.mootdx/config.json')
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, 'r') as f:
+                        config = json.load(f)
+                    servers = config.get('SERVER', {}).get('HQ', [])
+                    for server in servers[:5]:  # 尝试前5个服务器
+                        if len(server) >= 3:
+                            ip, port = server[1], server[2]
+                            try:
+                                client = Quotes.factory(market='std', ip=ip, port=port)
+                                safe_print(f"✅ 成功连接到 TDX 服务器: {ip}:{port}")
+                                _tdx_client = client
+                                return client
+                            except Exception as e2:
+                                safe_print(f"⚠️ TDX 服务器 {ip}:{port} 连接失败: {e2}")
+                                continue
+                except Exception as e3:
+                    safe_print(f"⚠️ 读取 mootdx 配置文件失败: {e3}")
+            # 如果无法连接，返回 None（某些函数可能不需要实际连接）
+            safe_print("⚠️ 无法连接到 TDX 服务器，将使用本地缓存或 akshare 数据")
+            return None
 
 
 def getklinse(symbol, max_retries=1, factor='01'):
@@ -132,10 +165,11 @@ def data_wrangling(symbol, df):
         df['date'] = pd.to_datetime(df['date'])
         df.sort_values(by='date', inplace=True)
     df['symbol'] = symbol
-    fund_name = response.loc[response['基金代码'] == symbol, '基金名称'].values
-    df['name'] = fund_name[0] if len(fund_name) > 0 else ''
-    fund_type = response.loc[response['基金代码'] == symbol, '基金类型'].values
-    df['type'] = fund_type[0] if len(fund_type) > 0 else ''
+
+    # 从缓存中获取基金名称和类型
+    fund_info = _fund_info_cache.get(symbol, {})
+    df['name'] = fund_info.get('name', '')
+    df['type'] = fund_info.get('type', '')
     return df
 
 
@@ -225,7 +259,28 @@ def process_symbol(symbol):
 
 
 def main():
-    # startTime = datetime(2020, 1, 1)  # 起始时间
+    """主函数：获取 ETF 基金数据"""
+    global symbol_list
+
+    # 在运行时获取 symbol_list
+    try:
+        current_date = datetime.now().strftime("%Y%m%d")
+        safe_print(f"正在从 akshare 获取 ETF 基金列表 ({current_date})...")
+        response = ak.fund_etf_spot_ths(date=current_date)
+        symbol_list = response['基金代码'].tolist()
+        safe_print(f"✅ 获取到 {len(symbol_list)} 个 ETF 基金代码")
+    except Exception as e:
+        safe_print(f"⚠️ 无法从 akshare 获取 ETF 基金列表: {e}")
+        # 检查是否有本地缓存数据
+        fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+        if os.path.exists(fund_path):
+            csv_files = [f for f in os.listdir(fund_path) if f.endswith('.csv')]
+            if csv_files:
+                safe_print(f"✅ 发现本地缓存数据: {len(csv_files)} 个 CSV 文件，将使用本地数据")
+                return
+        safe_print("❌ 无本地缓存数据且无法获取在线数据，程序退出")
+        raise RuntimeError(f"无法获取 ETF 数据: {e}")
+
     max_workers = 8  # 最大线程数，根据网络情况和电脑性能调整
 
     success_count = 0
