@@ -29,6 +29,11 @@ symbol_list = response['基金代码'].tolist()
 
 print_lock = threading.Lock()
 
+def safe_print(*args, **kwargs):
+    """线程安全的打印函数"""
+    with print_lock:
+        print(*args, **kwargs)
+
 # MC-9 修复: TDX 服务器 IP 从环境变量读取，支持多 IP 轮询回退
 # 原 bug: 硬编码 '101.227.73.79'，服务器不可用时无法切换
 TDX_SERVER_IPS = os.environ.get('TDX_SERVER_IPS', '101.227.73.79,115.238.90.165,117.184.140.156').split(',')
@@ -49,12 +54,6 @@ def _create_tdx_client():
 
 # 创建全局的 mootdx 客户端
 tdx_client = _create_tdx_client()
-
-
-def safe_print(*args, **kwargs):
-    """线程安全的打印函数"""
-    with print_lock:
-        print(*args, **kwargs)
 
 
 def getklinse(symbol, max_retries=1, factor='01'):
