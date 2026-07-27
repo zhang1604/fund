@@ -662,6 +662,37 @@ def schedule_task():
         # 递归重启调度循环（而非 fall-through 退出）
         schedule_task()
 
+
+def _cleanup_data():
+    """
+    清理沙箱环境中的临时数据，避免占满空间
+    
+    清理规则:
+    - 清理 data/logs 目录
+    - 清理 data/回测结果 目录
+    - 保留 data/fund-in-candle-csv（覆盖型）
+    """
+    import shutil
+    
+    data_dir = BASE_DIR / 'data'
+    
+    # 清理的目录列表
+    dirs_to_clean = [
+        data_dir / 'logs',
+        data_dir / '回测结果',
+    ]
+    
+    for dir_path in dirs_to_clean:
+        if dir_path.exists() and dir_path.is_dir():
+            try:
+                shutil.rmtree(dir_path)
+                print(f"✅ 已清理: {dir_path}")
+            except Exception as e:
+                print(f"⚠️ 清理失败 {dir_path}: {e}")
+    
+    print("数据清理完成")
+
+
 warnings.filterwarnings('ignore')
 
 pd.set_option('expand_frame_repr', False)
@@ -669,4 +700,12 @@ pd.set_option('display.unicode.ambiguous_as_wide', True)
 pd.set_option('display.unicode.east_asian_width', True)
 
 if __name__ == '__main__':
-    schedule_task()
+    # 处理命令行参数
+    if len(sys.argv) > 1 and sys.argv[1] == '--once':
+        # 单次执行模式，不进入 schedule 循环
+        run_all_alarms()
+        # 清理数据
+        _cleanup_data()
+    else:
+        # 常驻循环模式
+        schedule_task()

@@ -29,32 +29,61 @@ symbol_list = response['基金代码'].tolist()
 
 print_lock = threading.Lock()
 
-# MC-9 修复: TDX 服务器 IP 从环境变量读取，支持多 IP 轮询回退
-# 原 bug: 硬编码 '101.227.73.79'，服务器不可用时无法切换
-TDX_SERVER_IPS = os.environ.get('TDX_SERVER_IPS', '101.227.73.79,115.238.90.165,117.184.140.156').split(',')
-TDX_SERVER_PORT = int(os.environ.get('TDX_SERVER_PORT', '7709'))
-
-def _create_tdx_client():
-    """尝试按顺序连接 TDX 服务器，返回首个可用客户端"""
-    for ip in TDX_SERVER_IPS:
-        ip = ip.strip()
-        if not ip:
-            continue
-        try:
-            client = Quotes.factory(market='std', ip=ip, port=TDX_SERVER_PORT)
-            return client
-        except Exception as e:
-            safe_print(f"⚠️ TDX 服务器 {ip}:{TDX_SERVER_PORT} 连接失败: {e}，尝试下一个")
-    raise RuntimeError(f"所有 TDX 服务器均不可用: {TDX_SERVER_IPS}")
-
-# 创建全局的 mootdx 客户端
-tdx_client = _create_tdx_client()
-
-
 def safe_print(*args, **kwargs):
     """线程安全的打印函数"""
     with print_lock:
         print(*args, **kwargs)
+
+# MC-9 修复: TDX 服务器 IP 从环境变量读取，支持多 IP 轮询回退
+# 原 bug: 硬编码 '101.227.73.79'，服务器不可用时无法切换
+TDX_SERVER_IPS = os.environ.get('TDX_SERVER_IPS', '').split(',') if os.environ.get('TDX_SERVER_IPS') else []
+TDX_SERVER_PORT = int(os.environ.get('TDX_SERVER_PORT', '7709'))
+
+def _create_tdx_client():
+    """尝试按顺序连接 TDX 服务器，返回首个可用客户端
+    
+    如果环境变量 TDX_SERVER_IPS 未设置，则使用配置文件中最快的服务器
+    """
+    import json
+    
+    # 如果指定了 TDX_SERVER_IPS，按顺序尝试
+    if TDX_SERVER_IPS and TDX_SERVER_IPS[0]:
+        for ip in TDX_SERVER_IPS:
+            ip = ip.strip()
+            if not ip:
+                continue
+            try:
+                client = Quotes.factory(market='std', ip=ip, port=TDX_SERVER_PORT)
+                return client
+            except Exception as e:
+                safe_print(f"⚠️ TDX 服务器 {ip}:{TDX_SERVER_PORT} 连接失败: {e}，尝试下一个")
+        raise RuntimeError(f"所有指定的 TDX 服务器均不可用: {TDX_SERVER_IPS}")
+    
+    # 否则从配置文件读取服务器列表
+    try:
+        config_path = os.path.expanduser("~/.mootdx/config.json")
+        if os.path.exists(config_path):
+            with open(config_path, 'r') as f:
+                config = json.load(f)
+            if 'SERVER' in config and 'HQ' in config['SERVER']:
+                servers = config['SERVER']['HQ']
+                # 尝试前几个服务器
+                for server_info in servers[:3]:
+                    _, ip, port = server_info
+                    try:
+                        client = Quotes.factory(market='std', ip=ip, port=port)
+                        safe_print(f"✅ 已连接到 TDX 服务器 {ip}:{port}")
+                        return client
+                    except Exception as e:
+                        safe_print(f"⚠️ TDX 服务器 {ip}:{port} 连接失败，尝试下一个")
+                        continue
+    except Exception as e:
+        safe_print(f"⚠️ 从配置文件读取服务器失败: {e}")
+    
+    raise RuntimeError("无法连接到任何 TDX 服务器，请检查网络连接")
+
+# 创建全局的 mootdx 客户端
+tdx_client = _create_tdx_client()
 
 
 def getklinse(symbol, max_retries=1, factor='01'):
