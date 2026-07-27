@@ -9,6 +9,8 @@ import warnings
 import os
 import sys
 import glob
+import shutil
+import argparse
 import time as time_module
 import importlib
 import importlib.util
@@ -623,6 +625,64 @@ def run_all_alarms():
     print("Alarm 通知流程完成")
     print("=" * 80)
 
+
+def cleanup_data():
+    """
+    运行结束并发送通知后清理产生的数据，避免长期累积占满沙箱空间。
+
+    清理范围（累积型，必须清理）：
+    - data/logs/：日志文件
+    - data/回测结果/：回测结果文件
+    - __pycache__/：Python 字节码缓存
+
+    保留（覆盖型，重下载耗时，无需清理）：
+    - data/fund-in-candle-csv/：基金 K 线 CSV，每次运行同名覆盖
+    """
+    print("\n" + "=" * 60)
+    print("清理数据，释放沙箱空间...")
+    print("=" * 60)
+
+    base_dir = Path(__file__).parent.resolve()
+
+    # 1. 清理 logs 目录内容（保留目录本身，LOG_DIR.mkdir 会自动重建）
+    logs_dir = base_dir / 'data' / 'logs'
+    if logs_dir.exists():
+        cleaned = 0
+        for item in logs_dir.iterdir():
+            try:
+                if item.is_file() or item.is_symlink():
+                    item.unlink()
+                    cleaned += 1
+                elif item.is_dir():
+                    shutil.rmtree(item, ignore_errors=True)
+                    cleaned += 1
+            except Exception as e:
+                print(f"⚠️ 删除 {item} 失败: {e}")
+        print(f"✅ 已清理 logs 目录: {cleaned} 项")
+
+    # 2. 清理回测结果目录（整个删除，下次运行会重建）
+    backtest_dir = base_dir / 'data' / '回测结果'
+    if backtest_dir.exists():
+        try:
+            shutil.rmtree(backtest_dir)
+            print(f"✅ 已清理回测结果目录: {backtest_dir}")
+        except Exception as e:
+            print(f"⚠️ 清理回测结果目录失败: {e}")
+
+    # 3. 清理仓库内所有 __pycache__ 目录
+    pycache_cleaned = 0
+    for pycache in base_dir.rglob('__pycache__'):
+        try:
+            shutil.rmtree(pycache, ignore_errors=True)
+            pycache_cleaned += 1
+        except Exception:
+            pass
+    if pycache_cleaned:
+        print(f"✅ 已清理 __pycache__ 目录: {pycache_cleaned} 个")
+
+    print("清理完成")
+
+
 def schedule_task():
     """
     定时任务函数，每天指定时间运行
@@ -669,4 +729,32 @@ pd.set_option('display.unicode.ambiguous_as_wide', True)
 pd.set_option('display.unicode.east_asian_width', True)
 
 if __name__ == '__main__':
-    schedule_task()
+    parser = argparse.ArgumentParser(description='基金轮动 Alarm 系统')
+    parser.add_argument(
+        '--once',
+        action='store_true',
+        help='单次执行模式：运行 run_all_alarms() 一次后退出（云端调度用）。'
+             '不带此参数则进入 schedule 常驻循环（本地手动运行用）。',
+    )
+    args = parser.parse_args()
+
+    if args.once:
+        # 云端调度模式：单次执行 → 发送通知 → 清理数据 → 退出
+        # 由云端 Schedule 工具负责每个工作日 7:00 触发，避免进程累积
+        print("=" * 60)
+        print("Alarm 单次执行模式（--once）")
+        print(f"启动时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 60)
+        try:
+            run_all_alarms()
+        except Exception as e:
+            print(f"\n❌ 运行失败: {e}")
+            import traceback
+            traceback.print_exc()
+        finally:
+            # 无论成功或失败都清理数据，避免占满沙箱空间
+            cleanup_data()
+            print(f"\n退出时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    else:
+        # 本地常驻模式：保持原有 schedule 循环
+        schedule_task()
