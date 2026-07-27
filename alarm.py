@@ -662,6 +662,108 @@ def schedule_task():
         # 递归重启调度循环（而非 fall-through 退出）
         schedule_task()
 
+def cleanup_downloaded_data():
+    """
+    清理下载的基金数据和缓存，释放磁盘空间。
+
+    清理范围：
+    - {fund_path}/*.csv：每只基金的原始 K 线数据
+    - {fund_path}/cache/：prepare_data / calc_factors 生成的 HDF5 缓存
+
+    保留：
+    - data/logs/：运行日志
+    - data/tool4结果/：tool4 优化结果（与 alarm 流程无关）
+    - strategy/、program/ 等代码目录
+
+    Returns:
+        tuple: (cleaned_files, cleaned_size_mb, errors)
+    """
+    import shutil
+
+    fund_path = config.data_config.get('fund_path', 'data/fund-in-candle-csv')
+    fund_path_abs = Path(fund_path).resolve() if not Path(fund_path).is_absolute() else Path(fund_path)
+
+    cleaned_files = 0
+    cleaned_size = 0
+    errors = []
+
+    # 1. 清理 CSV 文件（保留目录结构）
+    csv_files = glob.glob(str(fund_path_abs / '*.csv'))
+    for csv_file in csv_files:
+        try:
+            size = os.path.getsize(csv_file)
+            os.remove(csv_file)
+            cleaned_files += 1
+            cleaned_size += size
+        except Exception as e:
+            errors.append(f"删除 {csv_file} 失败: {e}")
+
+    # 2. 清理 cache 目录（整体删除后重建空目录，下次运行可正常写入）
+    cache_dir = fund_path_abs / 'cache'
+    if cache_dir.exists():
+        try:
+            # 先统计大小
+            for item in cache_dir.rglob('*'):
+                if item.is_file():
+                    cleaned_size += item.stat().st_size
+                    cleaned_files += 1
+            shutil.rmtree(cache_dir)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            errors.append(f"清理 cache 目录失败: {e}")
+
+    cleaned_size_mb = cleaned_size / (1024 * 1024)
+    print(f"\n🧹 数据清理完成: 删除 {cleaned_files} 个文件, 释放 {cleaned_size_mb:.1f} MB 磁盘空间")
+    if errors:
+        print(f"⚠️ 清理过程中有 {len(errors)} 个错误:")
+        for err in errors:
+            print(f"   - {err}")
+
+    return cleaned_files, cleaned_size_mb, errors
+
+
+def run_once():
+    """
+    云端一次性运行模式：运行所有策略并发送通知，完成后清理下载的数据。
+
+    适用于云端 CI/Serverless 环境：
+    - 运行 run_all_alarms()（获取数据 → 计算因子 → 选基 → 发送通知）
+    - 无论成功或失败，都清理下载的数据和缓存，释放磁盘空间
+    - 程序退出，不进入定时调度循环
+
+    触发方式：
+    - 命令行参数: python alarm.py --once
+    - 环境变量:   ALARM_RUN_ONCE=1 python alarm.py
+    """
+    print("\n" + "=" * 80)
+    print("☁️ 云端一次性运行模式")
+    print(f"开始时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("=" * 80)
+
+    success = False
+    try:
+        run_all_alarms()
+        success = True
+    except Exception as e:
+        print(f"\n❌ 运行过程中发生错误: {e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        # 无论成功或失败，都清理下载的数据
+        print("\n" + "-" * 60)
+        print("开始清理下载的数据...")
+        print("-" * 60)
+        try:
+            cleanup_downloaded_data()
+        except Exception as e:
+            print(f"⚠️ 清理数据失败: {e}")
+
+        print("\n" + "=" * 80)
+        print(f"☁️ 一次性运行结束 ({'成功' if success else '失败'})")
+        print(f"结束时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 80)
+
+
 warnings.filterwarnings('ignore')
 
 pd.set_option('expand_frame_repr', False)
@@ -669,4 +771,8 @@ pd.set_option('display.unicode.ambiguous_as_wide', True)
 pd.set_option('display.unicode.east_asian_width', True)
 
 if __name__ == '__main__':
-    schedule_task()
+    # 云端一次性运行模式：--once 参数 或 ALARM_RUN_ONCE=1 环境变量
+    if '--once' in sys.argv or os.environ.get('ALARM_RUN_ONCE', '') == '1':
+        run_once()
+    else:
+        schedule_task()
